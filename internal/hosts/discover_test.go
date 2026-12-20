@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -37,6 +38,17 @@ func randomSigner(t *testing.T) ssh.Signer {
 // The fixture is a real SSH server on loopback. It accepts either authentication
 // method, but handles only an explicitly allowed discovery command.
 func sshFixture(t *testing.T, serverKey ssh.Signer, userKey ssh.PublicKey, password []byte, respond func(string) ([]byte, error)) (Host, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	return sshStreamFixture(t, serverKey, userKey, password, func(cmd string, _ io.Reader) ([]byte, uint32) {
+		out, err := respond(cmd)
+		if err != nil {
+			return out, 1
+		}
+		return out, 0
+	})
+}
+
+func sshStreamFixture(t *testing.T, serverKey ssh.Signer, userKey ssh.PublicKey, password []byte, respond func(string, io.Reader) ([]byte, uint32)) (Host, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	connections, commands := &atomic.Int32{}, &atomic.Int32{}
 	config := &ssh.ServerConfig{
@@ -94,12 +106,8 @@ func sshFixture(t *testing.T, serverKey ssh.Signer, userKey ssh.PublicKey, passw
 							}
 							_ = req.Reply(true, nil)
 							commands.Add(1)
-							out, err := respond(payload.Command)
+							out, status := respond(payload.Command, ch)
 							_, _ = ch.Write(out)
-							var status uint32
-							if err != nil {
-								status = 1
-							}
 							_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 							return
 						}

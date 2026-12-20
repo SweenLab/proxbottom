@@ -45,11 +45,14 @@ func fail(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 func decode(w http.ResponseWriter, r *http.Request, out any) bool {
+	return decodeLimit(w, r, out, 64<<10)
+}
+func decodeLimit(w http.ResponseWriter, r *http.Request, out any, limit int64) bool {
 	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 		fail(w, 415, "use application/json")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
@@ -200,6 +203,7 @@ func registerManagement(mux *http.ServeMux, m manager.Manager, password string, 
 			handler(w, r, h)
 		}
 	}
+	registerStackFiles(register, withHost, m.Store)
 	register("GET /api/hosts/{name}/public-key", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
 		signer, err := m.Store.Signer(h)
 		if err != nil {

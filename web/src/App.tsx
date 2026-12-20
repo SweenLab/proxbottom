@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import mark from '../../assets/branding/proxbottom-mark.svg'
 import brand from '../../assets/branding/proxbottom-brand.png'
 import { ProxmoxPanel } from './Proxmox'
+import { FileEditor } from './FileEditor'
 import { AddHost, Configure, UpdateDialog, ScheduleDialog, PublicKeyDialog, Modal } from './Dialogs'
 import { request, message, hostPath, formatTime, type Api, type Host, type Inventory, type Stack, type Container, type Job, type Schedule } from './api'
 
-type Dialog = {type:'host'}|{type:'configure';stack?:Stack}|{type:'update'|'schedule';stack:Stack}|{type:'key';initial:string}|{type:'remove'}
+type Dialog = {type:'host'}|{type:'configure';stack?:Stack}|{type:'update'|'schedule'|'files';stack:Stack}|{type:'key';initial:string}|{type:'remove'}
 
 function Containers({items}:{items:Container[]}){
  return <div className="container-table"><table><thead><tr><th>Containers ({items.length})</th><th>Image</th><th>Status</th></tr></thead><tbody>{items.map(c=><tr key={c.id}><td><span className={'state-dot '+(c.state==='running'&&c.health!=='unhealthy'?'good':'attention')}/>{c.name}</td><td className="image-cell">{c.image}</td><td><span className={'state '+(c.state==='running'&&c.health!=='unhealthy'?'good':'attention')}>{c.health||c.state}</span></td></tr>)}</tbody></table>{items.length===0&&<p className="muted small table-empty">No matching containers.</p>}</div>
@@ -14,7 +15,7 @@ function StackCard({stack,schedule,job,open}:{stack:Stack;schedule?:Schedule;job
  const [expanded,setExpanded]=useState(true)
  const ready=stack.context?.source==='manual'&&stack.context.env_context_known
  const busy=job?.status==='queued'||job?.status==='running'
- return <article className="stack"><div className="stack-head"><button className="stack-title" aria-expanded={expanded} onClick={()=>setExpanded(x=>!x)}><span className={'chevron '+(expanded?'expanded':'')}>›</span><span><strong>{stack.project}</strong><small>{stack.context?.config_files.join(' · ')||'Compose path not detected'}</small></span></button><div className="stack-actions"><button className="secondary" disabled={busy} onClick={()=>open({type:'configure',stack})}>Configure</button><button className="primary" disabled={!ready||busy} title={!ready?'Confirm the Compose configuration first':undefined} onClick={()=>open({type:'update',stack})}>{busy?'Updating…':'Update stack'}</button><button className="pink" disabled={!ready||busy} onClick={()=>open({type:'schedule',stack})}>Schedule</button></div></div>
+ return <article className="stack"><div className="stack-head"><button className="stack-title" aria-expanded={expanded} onClick={()=>setExpanded(x=>!x)}><span className={'chevron '+(expanded?'expanded':'')}>›</span><span><strong>{stack.project}</strong><small>{stack.context?.config_files.join(' · ')||'Compose path not detected'}</small></span></button><div className="stack-actions"><button className="secondary" disabled={busy} onClick={()=>open({type:'configure',stack})}>Configure</button><button className="secondary" disabled={!stack.context} title={!stack.context?'Configure the Compose path first':undefined} onClick={()=>open({type:'files',stack})}>Edit files</button><button className="primary" disabled={!ready||busy} title={!ready?'Confirm the Compose configuration first':undefined} onClick={()=>open({type:'update',stack})}>{busy?'Updating…':'Update stack'}</button><button className="pink" disabled={!ready||busy} onClick={()=>open({type:'schedule',stack})}>Schedule</button></div></div>
  <div className="stack-meta"><span>Schedule: {schedule?<><strong>Every {schedule.interval_hours}h</strong><span className="pill">Active</span><small>Next: {formatTime(schedule.next_at)}</small></>:'Off'}</span><span>Last update: {job?<><span className={'job-status '+job.status}>{job.status}</span> {formatTime(job.finished_at||job.created_at)}</>:'Never'}</span></div>
  {!ready&&<p className="notice">{stack.warning||'Confirm the Compose configuration before enabling updates.'}</p>}
  {expanded&&<Containers items={stack.containers}/>}</article>
@@ -52,6 +53,7 @@ export function App(){
  <section className="activity"><h2>Activity</h2>{jobs.length===0?<p className="muted small">No update jobs yet.</p>:<div className="activity-scroll"><table><thead><tr><th>Time</th><th>Stack</th><th>Status</th><th>Event</th></tr></thead><tbody>{jobs.map(j=><tr key={j.id}><td>{formatTime(j.created_at)}</td><td>{j.host} / {j.project}</td><td><span className={'job-status '+j.status}>{j.status}</span></td><td>{j.trigger} · {j.message||'Waiting for worker'}</td></tr>)}</tbody></table></div>}</section></main></div>}
  {dialog?.type==='host'&&<AddHost api={api} close={close} added={(h,key)=>{setAll(prev=>[...prev,h]);setSelected(h.name);if(key)setDialog({type:'key',initial:key});else close();void loadHosts()}}/>}
  {dialog?.type==='configure'&&<Configure api={api} host={selected} stack={dialog.stack} close={close} saved={()=>afterChange('Compose configuration saved.',true)}/>}
+ {dialog?.type==='files'&&<FileEditor api={api} host={selected} stack={dialog.stack} close={close} scheduleActive={schedules.some(s=>s.host===selected)}/>}
  {dialog?.type==='update'&&<UpdateDialog api={api} host={selected} stack={dialog.stack} close={close} saved={()=>afterChange('Update queued. Follow progress in Activity.')}/>}
  {dialog?.type==='schedule'&&<ScheduleDialog api={api} host={selected} stack={dialog.stack} schedule={schedules.find(s=>s.host===selected&&s.project===dialog.stack.project)} close={close} saved={()=>afterChange('Schedule saved.')}/>}
  {dialog?.type==='key'&&<PublicKeyDialog api={api} host={selected} initial={dialog.initial} close={()=>{close();void refreshInventory(selected)}}/>}

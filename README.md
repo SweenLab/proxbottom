@@ -12,7 +12,7 @@ An open-source, self-hosted, agentless Proxmox and Docker manager from SweenLab.
 
 This preview implements the Docker management foundation: password-protected web access, SSH host enrollment (password or a generated per-host key), Compose discovery, explicit confirmation of the deployment context, manual pull/update, recurring opt-in updates and operation history. No per-host agent or Docker socket mount.
 
-The Proxmox preview also supports independent HTTPS API-token connections, LXC inventory and confirmed start, graceful shutdown and restart. Link an enrolled Docker SSH connection to an LXC and open its Compose stacks from the Proxmox view. LXC package updates, backup management, creation/provisioning, Compose and configuration editors, and native companion apps are **planned, not implemented yet**. Proxmox operations have been tested with a simulated HTTPS API, not yet a live PVE node. Do not use this preview for unattended production updates. Test with a disposable Compose stack first.
+The Proxmox preview also supports independent HTTPS API-token connections, LXC inventory and confirmed start, graceful shutdown and restart. Link an enrolled Docker SSH connection to an LXC and open its Compose stacks from the Proxmox view. LXC package updates, backup management, creation/provisioning, new stack/file creation, and native companion apps are **planned, not implemented yet**. Proxmox operations have been tested with a simulated HTTPS API, not yet a live PVE node. Do not use this preview for unattended production updates. Test with a disposable Compose stack first.
 
 ## Setup
 
@@ -120,6 +120,8 @@ The CI pipeline is configured to publish `ghcr.io/sweenlab/proxbottom:preview` a
 2. Add an SSH-accessible Docker host. Independently verify its SSH host-key fingerprint before accepting it. Use password or generated key authentication; for key authentication, authorize the displayed public key on the target.
 3. Select the host and let ProxBottom discover its running and stopped containers and Compose stacks.
 4. Confirm the exact working directory, ordered Compose files, custom environment files and profiles. Inspect the original deployment context; labels do not capture every invocation option or shell variable.
+**Edit files** is available as soon as a consistent Compose path is discovered, or after manual registration if discovery cannot infer it. Open a Compose file, its known environment files, the directory's existing `.env`, or an existing project-relative configuration file. It supports UTF-8 text up to 256 KiB on Linux hosts, not symbolic/hard links or general filesystem browsing. Save writes a private on-host backup (the displayed `.proxbottom-backup.*` path) and atomically replaces the file while preserving ownership and permissions. Changes made externally since loading cause a conflict instead of overwriting. Disable automatic update schedules on that host before saving and wait for active updates to finish; re-enable schedules deliberately afterwards. File contents are not persisted by ProxBottom. Use HTTPS or a trusted private connection when editing secrets. Save does not deploy or validate the full Compose project; use **Update stack** separately to validate and apply. A bind-mounted config file may still be observed by a running application. Keep backups private and remove them manually when no longer needed; backups may contain secrets.
+
 5. Use **Update** to validate and pull images, then apply the Compose configuration and wait for services. This may restart or start services in the stack. Review activity and verify health afterwards.
 6. Enable a schedule per stack only after testing it. Schedules are off by default. Intervals are 1–720 hours; the first run occurs after the interval. A missed interval does not create a burst of catch-up jobs.
 
@@ -143,7 +145,7 @@ Development preview credentials and database names from the previous DockBottom 
 
 - Refine the integrated host → LXC → Compose → container layout and simplify linked SSH onboarding.
 - LXC OS updates, backup trigger and backup scheduling.
-- Creation wizard, incorporating [SweenLab LXC Creator](https://github.com/SweenLab/lxc-creator) where appropriate, installing user-selected tools, creating/editing Compose, env and configuration files, and stack controls.
+- Creation wizard, incorporating [SweenLab LXC Creator](https://github.com/SweenLab/lxc-creator) where appropriate, installing user-selected tools, creating new Compose, env and configuration files, and stack controls.
 - Preserve Proxmox as the interface for advanced hardware, network and destructive changes.
 - Optional scoped integrations and companion apps later.
 

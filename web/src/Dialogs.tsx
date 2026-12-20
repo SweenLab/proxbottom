@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { type Api,type Host,type Stack,type Schedule,hostPath,projectPath,message } from './api'
 
-export function Modal({title,close,children}:{title:string;close:()=>void;children:ReactNode}){
+export function Modal({title,close,children,wide=false}:{title:string;close:()=>void;children:ReactNode;wide?:boolean}){
  const ref=useRef<HTMLDialogElement>(null)
  useEffect(()=>{ref.current?.showModal()},[])
- return <dialog ref={ref} onCancel={e=>{e.preventDefault();close()}} className="modal"><header><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="Close dialog">×</button></header>{children}</dialog>
+ return <dialog ref={ref} onCancel={e=>{e.preventDefault();close()}} className={wide?'modal modal-wide':'modal'}><header><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="Close dialog">×</button></header>{children}</dialog>
 }
 function Feedback({error}:{error:string}){return error?<p role="alert" className="error">{error}</p>:null}
 export function AddHost({api,close,added}:{api:Api;close:()=>void;added:(host:Host,key:string)=>void}){
