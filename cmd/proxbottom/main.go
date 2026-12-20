@@ -36,7 +36,7 @@ func env(key, fallback string) string {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	addr := env("PROXBOTTOM_ADDR", "127.0.0.1:8080")
+	addr := env("PROXBOTTOM_ADDR", "127.0.0.1:8008")
 	dataDir := env("PROXBOTTOM_DATA_DIR", "./data")
 	if len(os.Args) > 1 {
 		if os.Args[1] != "host" {

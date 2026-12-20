@@ -6,7 +6,7 @@ services:
     container_name: proxbottom
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${PROXBOTTOM_PORT:-8008}:8080"
+      - "8008:8008"
     environment:
       TZ: ${TZ:-UTC}
       PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}

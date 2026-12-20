@@ -29,10 +29,10 @@ WORKDIR /app
 COPY --from=api /out/proxbottom /app/proxbottom
 COPY --from=web /src/web/dist/ /app/web/
 USER 10001:10001
-ENV PROXBOTTOM_ADDR=0.0.0.0:8080 \
+ENV PROXBOTTOM_ADDR=0.0.0.0:8008 \
     PROXBOTTOM_DATA_DIR=/data \
     PROXBOTTOM_WEB_DIR=/app/web
-EXPOSE 8080
+EXPOSE 8008
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:8008/api/health || exit 1
 ENTRYPOINT ["/app/proxbottom"]

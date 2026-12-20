@@ -33,7 +33,7 @@ services:
     container_name: proxbottom
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${PROXBOTTOM_PORT:-8008}:8080"
+      - "8008:8008"
     environment:
       TZ: ${TZ:-UTC}
       PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}
@@ -58,7 +58,6 @@ In the same directory, create a file named `.env`:
 # Set a unique admin password (minimum 12 characters).
 PROXBOTTOM_ADMIN_PASSWORD=
 PROXBOTTOM_ALLOW_SHORT_PASSWORD=false
-PROXBOTTOM_PORT=8008
 TZ=America/New_York
 ```
 
@@ -109,7 +108,11 @@ docker compose up --build -d
 
 ### Access the web UI
 
-Both installation options use the same service, named volume, environment settings and published loopback address: http://127.0.0.1:8008 by default (the container listens internally on port 8080). Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. The CI pipeline is configured to publish `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke tests pass. The preview tag tracks main; it is not a stable release.
+Both installation options use the same service, named volume and port `8008` inside and outside the container. On a trusted private LAN, open `http://<host-ip>:8008`. Tailscale is optional. The default Compose mapping publishes to all host interfaces; keep it on a trusted network, never forward the port to the public internet, and use HTTPS through a private reverse proxy (or Tailscale Serve) for routine access. To restrict access to a proxy running locally on the Docker host, change the mapping to `127.0.0.1:8008:8008`. Short-password testing should be isolated from other users and devices.
+
+Existing preview installs: before pulling a newer image that listens on 8008, replace any older mapping ending in `:8080` with `8008:8008` (or the loopback-only equivalent). Remove `PROXBOTTOM_PORT` from `.env`, since the port is configured directly in Compose. Leave the data volume unchanged.
+
+The CI pipeline is configured to publish `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke tests pass. The preview tag tracks main; it is not a stable release.
 
 ## First use
 
