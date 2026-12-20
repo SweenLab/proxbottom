@@ -16,7 +16,73 @@ The Proxmox preview also supports independent HTTPS API-token connections, LXC i
 
 ## Setup
 
-Requires Docker and Docker Compose. On a dedicated test host:
+Requires Docker and Docker Compose. No management agents are needed on the remote hosts. There are two installation options: run the published container image (recommended once available), or build from source.
+
+### Option A — Docker Compose only (no Git or source checkout)
+
+The preview image is **not yet publicly available**. Registry publishing must succeed and anonymous pulls must be verified before using this option.
+
+Create a directory for ProxBottom, for example `/opt/proxbottom`, and save the contents below as `docker-compose.yml`. You can also copy [compose.preview.yaml](compose.preview.yaml) directly.
+
+```yaml
+name: proxbottom
+
+services:
+  proxbottom:
+    image: ghcr.io/sweenlab/proxbottom:preview
+    container_name: proxbottom
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROXBOTTOM_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+      PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}
+    volumes:
+      - proxbottom-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  proxbottom-data:
+```
+
+In the same directory, create a file named `.env`:
+
+```dotenv
+# Set a unique admin password (minimum 12 characters).
+PROXBOTTOM_ADMIN_PASSWORD=
+PROXBOTTOM_PORT=8080
+TZ=America/New_York
+```
+
+Fill in your password privately. Use single quotes around the password if it contains a dollar sign. Restrict file permissions and start the service:
+
+```bash
+chmod 600 .env
+```
+
+```bash
+docker compose up -d
+```
+
+To update this preview in the future:
+
+```bash
+docker compose pull
+```
+
+```bash
+docker compose up -d
+```
+
+### Option B — Build from source
+
+On a dedicated test host:
 
 ```bash
 git clone https://github.com/SweenLab/proxbottom.git
@@ -37,7 +103,9 @@ Choose a unique admin password of at least 12 characters. Set the timezone as ne
 docker compose up --build -d
 ```
 
-The default published address is http://127.0.0.1:8080. Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. The CI pipeline publishes a development image at `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke test passes. Once the package is publicly readable, use [compose.preview.yaml](compose.preview.yaml) as your docker-compose.yml to run the prebuilt image. The preview tag tracks main; it is not a stable release.
+### Access the web UI
+
+Both installation options use the same service, named volume, environment settings and default loopback address: http://127.0.0.1:8080. Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. The CI pipeline is configured to publish `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke tests pass. The preview tag tracks main; it is not a stable release.
 
 ## First use
 
