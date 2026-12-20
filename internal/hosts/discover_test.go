@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"text/template"
 
 	"github.com/SweenLab/dockbottom/internal/database"
 	"golang.org/x/crypto/ssh"
@@ -175,6 +176,26 @@ func TestSSHDiscovery(t *testing.T) {
 	}
 }
 
+func TestInspectTemplateWithoutHealthOrLabels(t *testing.T) {
+	raw := strings.TrimSuffix(strings.TrimPrefix(inspectCommand, "docker inspect --type container --format '"), "'")
+	tmpl, err := template.New("inspect").Option("missingkey=error").Funcs(template.FuncMap{"json": func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}}).Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err = tmpl.Execute(&out, map[string]any{
+		"Id": strings.Repeat("a", 64), "Name": "/test", "Config": map[string]any{"Image": "alpine:3.23", "Labels": nil}, "State": map[string]any{"Status": "running"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(out.Bytes()) {
+		t.Fatal("template did not produce valid JSON")
+	}
+}
+
 func TestRejectUntrustedContainerID(t *testing.T) {
 	key := randomSigner(t)
 	h, _, calls := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(cmd string) ([]byte, error) {
@@ -322,7 +343,11 @@ func TestRealDockerComposeLabels(t *testing.T) {
 		if command != listCommand && !strings.HasPrefix(command, inspectCommand+" ") {
 			return nil, errors.New("not permitted")
 		}
-		return exec.Command("sh", "-c", command).Output()
+		out, err := exec.Command("sh", "-c", command).Output()
+		if e, ok := err.(*exec.ExitError); ok {
+			t.Logf("isolated fixture command failed: %s", e.Stderr)
+		}
+		return out, err
 	})
 	inv, err := Discover(context.Background(), h, ssh.PublicKeys(key), nil)
 	if err != nil {

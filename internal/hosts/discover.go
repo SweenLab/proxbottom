@@ -20,7 +20,7 @@ import (
 )
 
 const listCommand = "docker ps -a --no-trunc --format '{{.ID}}'"
-const inspectCommand = `docker inspect --type container --format '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"config_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"environment_file":{{json (index .Config.Labels "com.docker.compose.project.environment_file")}}}'`
+const inspectCommand = `docker inspect --type container --format '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{{json .State.Status}},"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},"project":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project")}}{{else}}null{{end}},"service":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.service")}}{{else}}null{{end}},"working_dir":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.working_dir")}}{{else}}null{{end}},"config_files":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.config_files")}}{{else}}null{{end}},"environment_file":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.environment_file")}}{{else}}null{{end}}}'`
 const maxContainers = 2048
 const maxOutput = 8 << 20
 
