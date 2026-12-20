@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="DockBottom">
+  <rect width="128" height="128" rx="24" fill="#19151d"/>
+  <g transform="translate(14 14)" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M50 29C69 10 95 32 94 56Q92 91 50 95Q8 91 6 56C5 32 31 10 50 29" stroke="#ff9a56"/>
+    <path d="M50 29Q43 58 50 80M50 29Q56 7 78 8Q63 28 50 29" stroke="#d162a4"/>
+  </g>
+</svg>
