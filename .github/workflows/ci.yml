@@ -30,14 +30,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error http://127.0.0.1:8080/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status":"ready","database":"ready"}'
-          curl --fail --silent --show-error http://127.0.0.1:8080/ | grep -F '<title>ProxBottom</title>'
+          curl --fail --silent --show-error http://127.0.0.1:8008/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status":"ready","database":"ready"}'
+          curl --fail --silent --show-error http://127.0.0.1:8008/ | grep -F '<title>ProxBottom</title>'
           docker compose exec -T proxbottom test -f /data/proxbottom.db
           docker compose exec -T proxbottom sh -c 'test "$(id -u)" = 10001'
           docker compose exec -T proxbottom sh -c 'printf "persistent" > /data/.ci-volume-check'
           docker compose down
           docker compose up -d --wait --wait-timeout 120
-          curl --fail --silent --show-error http://127.0.0.1:8080/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["database"] == "ready"'
+          curl --fail --silent --show-error http://127.0.0.1:8008/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["database"] == "ready"'
           docker compose exec -T proxbottom test -f /data/proxbottom.db
           docker compose exec -T proxbottom sh -c 'test "$(cat /data/.ci-volume-check)" = persistent'
       - name: Publish verified preview image

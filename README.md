@@ -33,7 +33,7 @@ services:
     container_name: proxbottom
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${PROXBOTTOM_PORT:-8080}:8080"
+      - "127.0.0.1:${PROXBOTTOM_PORT:-8008}:8080"
     environment:
       TZ: ${TZ:-UTC}
       PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}
@@ -58,7 +58,7 @@ In the same directory, create a file named `.env`:
 # Set a unique admin password (minimum 12 characters).
 PROXBOTTOM_ADMIN_PASSWORD=
 PROXBOTTOM_ALLOW_SHORT_PASSWORD=false
-PROXBOTTOM_PORT=8080
+PROXBOTTOM_PORT=8008
 TZ=America/New_York
 ```
 
@@ -109,7 +109,7 @@ docker compose up --build -d
 
 ### Access the web UI
 
-Both installation options use the same service, named volume, environment settings and default loopback address: http://127.0.0.1:8080. Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. The CI pipeline is configured to publish `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke tests pass. The preview tag tracks main; it is not a stable release.
+Both installation options use the same service, named volume, environment settings and published loopback address: http://127.0.0.1:8008 by default (the container listens internally on port 8080). Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. The CI pipeline is configured to publish `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke tests pass. The preview tag tracks main; it is not a stable release.
 
 ## First use
 
