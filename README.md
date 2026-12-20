@@ -12,7 +12,7 @@ An open-source, self-hosted, agentless Proxmox and Docker manager from SweenLab.
 
 This preview implements the Docker management foundation: password-protected web access, SSH host enrollment (password or a generated per-host key), Compose discovery, explicit confirmation of the deployment context, manual pull/update, recurring opt-in updates and operation history. No per-host agent or Docker socket mount.
 
-Proxmox inventory, LXC lifecycle, backups, creation/provisioning, Compose and configuration editors, and native companion apps are **planned, not implemented yet**. Do not use this preview for unattended production updates. Test with a disposable Compose stack first.
+The Proxmox preview also supports independent HTTPS API-token connections, LXC inventory and confirmed start, graceful shutdown and restart. Link an enrolled Docker SSH connection to an LXC and open its Compose stacks from the Proxmox view. LXC package updates, backup management, creation/provisioning, Compose and configuration editors, and native companion apps are **planned, not implemented yet**. Proxmox operations have been tested with a simulated HTTPS API, not yet a live PVE node. Do not use this preview for unattended production updates. Test with a disposable Compose stack first.
 
 ## Setup
 
@@ -50,6 +50,14 @@ The default published address is http://127.0.0.1:8080. Use a private HTTPS reve
 
 No update removes volumes or runs Compose down, prune or remove-orphans. Failed apply operations may leave partial changes. Do not assume that every image update is backwards compatible. Keep backups and review release notes. Interrupted operations require inspection before retrying.
 
+## Proxmox preview
+
+Use the **Proxmox** tab to add each independent server. Use a dedicated API token with only the permissions required for explicitly approved LXCs. The API uses HTTPS and pins the full SHA256 leaf certificate fingerprint; verify it against a trusted Proxmox source before accepting it. If that certificate is renewed, remove and re-enroll the connection with its newly verified fingerprint. The API token secret is encrypted in the same protected credential store as SSH passwords.
+
+Start, shutdown, and restart are confirmed actions, and the UI polls the returned Proxmox task status. There is no forced shutdown, host reboot, deletion, or advanced configuration. Proxmox itself retains the full task history; the preview displays the most recent task in the current view. Avoid overlapping LXC power operations and Compose updates, including scheduled updates.
+
+For each discovered LXC, select its independently enrolled Docker connection from the dropdown; the association is saved. Use **Manage Docker** to open its Compose workload view. Linking is explicit rather than assuming matching hostnames are identical.
+
 ## Security and persistence
 
 The application runs as an unprivileged user and persists SQLite and encrypted SSH credentials in the named proxbottom-data volume. SSH connections pin the verified host key. AES-256-GCM protects stored credentials, but anyone controlling the process or the full data volume can decrypt them. Secure the volume and backups. Treat any Docker-capable SSH account as highly privileged.
@@ -58,9 +66,9 @@ Development preview credentials and database names from the previous DockBottom 
 
 ## Roadmap
 
-- Independent Proxmox host discovery and host → LXC → Compose → container hierarchy.
-- LXC start, graceful shutdown, restart, OS updates, backup trigger and backup scheduling.
-- Creation wizard, incorporating SweenLab's LXC Creator where appropriate, installing user-selected tools, creating/editing Compose, env and configuration files, and stack controls.
+- Refine the integrated host → LXC → Compose → container layout and simplify linked SSH onboarding.
+- LXC OS updates, backup trigger and backup scheduling.
+- Creation wizard, incorporating [SweenLab LXC Creator](https://github.com/SweenLab/lxc-creator) where appropriate, installing user-selected tools, creating/editing Compose, env and configuration files, and stack controls.
 - Preserve Proxmox as the interface for advanced hardware, network and destructive changes.
 - Optional scoped integrations and companion apps later.
 

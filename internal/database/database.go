@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 // Open creates or opens the database and applies the supported schema.
 // Future schema changes must be explicit, transactional migrations.
@@ -134,6 +134,33 @@ func initialize(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate update jobs: %w", err)
 		}
 	}
+	if version == 2 {
+		version = 3
+	}
+	if version == 3 {
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TABLE proxmox_hosts (
+				id TEXT PRIMARY KEY NOT NULL,
+				name TEXT NOT NULL UNIQUE,
+				address TEXT NOT NULL,
+				port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535),
+				token_id TEXT NOT NULL,
+				fingerprint TEXT NOT NULL,
+				UNIQUE(address,port)
+			);
+			CREATE TABLE proxmox_lxc_links (
+				pve_host_id TEXT NOT NULL REFERENCES proxmox_hosts(id) ON DELETE CASCADE,
+				node TEXT NOT NULL,
+				vmid INTEGER NOT NULL,
+				ssh_host_id TEXT NOT NULL UNIQUE REFERENCES hosts(id) ON DELETE CASCADE,
+				PRIMARY KEY(pve_host_id,node,vmid)
+			);
+			UPDATE app_meta SET value='4' WHERE key='schema_version';
+			PRAGMA user_version=4;
+		`); err != nil {
+			return fmt.Errorf("migrate Proxmox hosts: %w", err)
+		}
+	}
 	return tx.Commit()
 }
 
@@ -145,7 +172,7 @@ func Ready(ctx context.Context, db *sql.DB) error {
 	).Scan(&v); err != nil {
 		return err
 	}
-	if v != "3" {
+	if v != "4" {
 		return fmt.Errorf("unexpected database schema marker")
 	}
 	return nil

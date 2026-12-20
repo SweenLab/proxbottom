@@ -125,6 +125,7 @@ func (a *authState) require(handler http.HandlerFunc) http.HandlerFunc {
 func registerManagement(mux *http.ServeMux, m manager.Manager, password string) {
 	a := newAuth(password)
 	register := func(pattern string, handler http.HandlerFunc) { mux.HandleFunc(pattern, a.require(handler)) }
+	registerPVE(register, m.Store)
 	mux.HandleFunc("POST /api/login", a.login)
 	register("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()

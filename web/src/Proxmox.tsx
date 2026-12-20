@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Modal } from './Dialogs'
+import { message, type Api, type Host } from './api'
+
+type PVEHost={name:string;address:string;port:number;token_id:string;fingerprint:string}
+type LXC={vmid:number;name:string;status:string;cpus:number;mem:number;maxmem:number}
+type Node={node:string;status:string;lxcs:LXC[]}
+type Target={node:string;lxc:LXC;action:'start'|'shutdown'|'reboot'}
+type Link={node:string;vmid:number;ssh_host:string}
+type TaskState={node:string;upid:string;target:string;status:string}
+const path=(name:string)=>'/api/proxmox/'+encodeURIComponent(name)
+const verbs={start:'Start',shutdown:'Shut down',reboot:'Restart'} as const
+const fmtMemory=(bytes:number)=>(bytes/1024/1024/1024).toFixed(1)+' GiB'
+
+function AddPVE({api,close,saved}:{api:Api;close:()=>void;saved:()=>void}){
+ const [name,setName]=useState(''),[address,setAddress]=useState(''),[port,setPort]=useState(8006),[tokenID,setTokenID]=useState(''),[secret,setSecret]=useState(''),[pin,setPin]=useState(''),[verified,setVerified]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
+ const observe=async()=>{setBusy(true);setError('');setVerified(false);try{const result=await api<{fingerprint:string}>('/api/proxmox/probe','POST',{address,port});setPin(result.fingerprint)}catch(e){setError(message(e))}finally{setBusy(false)}}
+ const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{await api('/api/proxmox','POST',{name,address,port,token_id:tokenID,secret,fingerprint:pin,verified});setSecret('');saved()}catch(e){setError(message(e))}finally{setBusy(false)}}
+ return <Modal title="Add Proxmox host" close={close}><form className="form" onSubmit={submit}>
+ <label>Name<input required placeholder="mayhemgremlin" value={name} onChange={e=>setName(e.target.value)}/></label>
+ <label>Proxmox address<input required placeholder="Hostname or IP" value={address} onChange={e=>{setAddress(e.target.value);setVerified(false);setPin('')}}/></label>
+ <label>HTTPS port<input type="number" min={1} max={65535} required value={port} onChange={e=>{setPort(Number(e.target.value));setVerified(false);setPin('')}}/></label>
+ <label>API token ID<input required placeholder="user@pve!proxbottom" value={tokenID} onChange={e=>setTokenID(e.target.value)}/></label>
+ <label>API token secret<input type="password" required autoComplete="off" value={secret} onChange={e=>setSecret(e.target.value)}/></label>
+ <label>SHA256 TLS certificate fingerprint<input required value={pin} onChange={e=>{setPin(e.target.value);setVerified(false)}} placeholder="AA:BB:…"/></label>
+ <button type="button" className="secondary" disabled={!address||busy} onClick={observe}>Observe certificate</button>
+ <p className="muted small">Compare the fingerprint with the trusted Proxmox console or certificate details. ProxBottom pins it before sending credentials. Use a dedicated, scoped API token.</p>
+ <label className="check"><input type="checkbox" required checked={verified} onChange={e=>setVerified(e.target.checked)}/>I independently verified this Proxmox certificate fingerprint.</label>
+ {error&&<p className="error" role="alert">{error}</p>}
+ <footer><button type="button" className="secondary" onClick={close}>Cancel</button><button className="primary" disabled={!verified||busy}>{busy?'Connecting…':'Connect and discover'}</button></footer>
+ </form></Modal>
+}
+
+export function ProxmoxPanel({api,dockerHosts,openDocker}:{api:Api;dockerHosts:Host[];openDocker:(name:string)=>void}){
+ const [links,setLinks]=useState<Link[]>([]),[linking,setLinking]=useState(false)
+ const [hosts,setHosts]=useState<PVEHost[]>([]),[selected,setSelected]=useState(''),[nodes,setNodes]=useState<Node[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(''),[add,setAdd]=useState(false),[remove,setRemove]=useState(false),[target,setTarget]=useState<Target|null>(null),[task,setTask]=useState<TaskState|null>(null),[busy,setBusy]=useState(false)
+ const reloadHosts=useCallback(async()=>{try{const rows=await api<PVEHost[]>('/api/proxmox');setHosts(rows);setSelected(s=>rows.some(h=>h.name===s)?s:rows[0]?.name||'')}catch(e){setError(message(e))}},[api])
+ const inventory=useCallback(async(name:string,signal?:AbortSignal)=>{if(!name)return;setLoading(true);setError('');try{const [rows,savedLinks]=await Promise.all([api<Node[]>(path(name)+'/inventory','GET',undefined,signal),api<Link[]>(path(name)+'/links','GET',undefined,signal)]);if(!signal?.aborted){setNodes(rows);setLinks(savedLinks)}}catch(e){if(!signal?.aborted)setError(message(e))}finally{if(!signal?.aborted)setLoading(false)}},[api])
+ useEffect(()=>{void reloadHosts()},[reloadHosts])
+ useEffect(()=>{setNodes([]);setTask(null);if(!selected)return;const a=new AbortController();void inventory(selected,a.signal);return()=>a.abort()},[selected,inventory])
+ useEffect(()=>{
+  if(!task||task.status!=='Running')return
+  const a=new AbortController()
+  const timer=window.setInterval(async()=>{try{
+   const status=await api<{status:string;exitstatus?:string}>(path(selected)+'/nodes/'+encodeURIComponent(task.node)+'/task?upid='+encodeURIComponent(task.upid),'GET',undefined,a.signal)
+   if(status.status==='stopped'&&!a.signal.aborted){setTask(t=>t?{...t,status:status.exitstatus==='OK'?'Completed':status.exitstatus||'Finished — check Proxmox'}:null);void inventory(selected)}
+  }catch(e){if(!a.signal.aborted){setTask(t=>t?{...t,status:'Status unavailable — check Proxmox'}:null);setError(message(e))}}},3000)
+  return()=>{a.abort();window.clearInterval(timer)}
+ },[api,selected,task,inventory])
+ const act=async()=>{if(!target)return;setBusy(true);setError('');try{const data=await api<{upid:string}>(path(selected)+'/nodes/'+encodeURIComponent(target.node)+'/lxc/'+target.lxc.vmid+'/action','POST',{action:target.action,confirmed:true});setTask({node:target.node,upid:data.upid,target:verbs[target.action]+' '+target.lxc.vmid+' ('+target.lxc.name+')',status:'Running'});setTarget(null)}catch(e){setError(message(e))}finally{setBusy(false)}}
+ const removeHost=async()=>{setBusy(true);try{await api(path(selected),'DELETE');setRemove(false);await reloadHosts()}catch(e){setError(message(e))}finally{setBusy(false)}}
+ const link=async(node:string,vmid:number,ssh_host:string)=>{setLinking(true);setError('');try{await api(path(selected)+'/nodes/'+encodeURIComponent(node)+'/lxc/'+vmid+'/link','PUT',{ssh_host});setLinks(await api<Link[]>(path(selected)+'/links'))}catch(e){setError(message(e))}finally{setLinking(false)}}
+ const taskRunning=task?.status==='Running'
+ return <div className="workspace"><aside className="hosts"><div className="rail-title"><h2>Proxmox</h2><button className="secondary small" onClick={()=>void inventory(selected)} disabled={!selected||loading}>↻ Refresh</button></div><nav aria-label="Proxmox hosts">{hosts.map(h=><button key={h.name} className={'host-link '+(selected===h.name?'selected':'')} disabled={taskRunning} onClick={()=>setSelected(h.name)}><span>{h.name}</span><small>{h.address}</small></button>)}</nav><button className="secondary pve-add" onClick={()=>setAdd(true)}>＋ Add Proxmox host</button></aside>
+ <main className="main-content"><div className="main-heading"><div><h1>Proxmox LXCs</h1><p className="muted small">{selected||'Connect an independent Proxmox server'}</p></div>{selected&&<button className="text-button muted" disabled={taskRunning} onClick={()=>setRemove(true)}>Remove connection</button>}</div>
+ {error&&!target&&!remove&&<p className="error" role="alert">{error}</p>}
+ {!selected?<section className="empty"><h2>Add a Proxmox host</h2><p>Discover LXC containers over the Proxmox API.</p><button className="primary" onClick={()=>setAdd(true)}>Connect host</button></section>:loading?<p className="muted">Discovering LXCs…</p>:nodes.map(n=><article key={n.node} className="stack"><div className="stack-head"><div className="stack-title"><span><strong>{n.node}</strong><small>{n.status} · {n.lxcs.length} LXCs</small></span></div></div>
+ {n.lxcs.length===0?<p className="notice">No visible LXCs on this node.</p>:<div className="pve-lxc-list">{n.lxcs.map(l=><div className="pve-lxc" key={l.vmid}><div><strong>{l.vmid} · {l.name}</strong><small className="muted">{l.status} · {l.cpus||'—'} CPU · {fmtMemory(l.mem||0)} / {fmtMemory(l.maxmem||0)} RAM</small><div className="pve-link"><label><span className="muted small">Docker connection</span><select aria-label={'Docker connection for LXC '+l.vmid} disabled={linking||taskRunning} value={links.find(z=>z.node===n.node&&z.vmid===l.vmid)?.ssh_host||''} onChange={e=>void link(n.node,l.vmid,e.target.value)}><option value="">Not linked</option>{dockerHosts.map(h=><option key={h.name} value={h.name}>{h.name} ({h.address})</option>)}</select></label>{links.find(z=>z.node===n.node&&z.vmid===l.vmid)&&<button className="secondary small" onClick={()=>openDocker(links.find(z=>z.node===n.node&&z.vmid===l.vmid)!.ssh_host)}>Manage Docker</button>}</div></div><div className="stack-actions">{l.status==='stopped'?<button className="primary" disabled={taskRunning} onClick={()=>{setError('');setTarget({node:n.node,lxc:l,action:'start'})}}>Start</button>:l.status==='running'?<><button className="secondary" disabled={taskRunning} onClick={()=>{setError('');setTarget({node:n.node,lxc:l,action:'reboot'})}}>Restart</button><button className="secondary" disabled={taskRunning} onClick={()=>{setError('');setTarget({node:n.node,lxc:l,action:'shutdown'})}}>Shut down</button></>:null}</div></div>)}</div>}</article>)}
+ {task&&<section className="activity"><h2>Latest Proxmox task</h2><p>{task.target} · <strong>{task.status}</strong></p><small className="muted">Proxmox records the task in its native task history.</small></section>}
+ </main>
+ {add&&<AddPVE api={api} close={()=>setAdd(false)} saved={()=>{setAdd(false);void reloadHosts()}}/>}
+ {target&&<Modal title={verbs[target.action]+' LXC '+target.lxc.vmid+'?'} close={()=>setTarget(null)}><div className="form"><p>{verbs[target.action]} <strong>{target.lxc.name}</strong> on {target.node} via Proxmox. {target.action!=='start'?'This may interrupt every service inside the LXC.':''}</p>{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" onClick={()=>setTarget(null)} disabled={busy}>Cancel</button><button className="primary" onClick={act} disabled={busy}>{busy?'Submitting…':verbs[target.action]}</button></footer></div></Modal>}
+ {remove&&<Modal title="Remove Proxmox connection?" close={()=>setRemove(false)}><div className="form"><p>This removes the saved connection and token from ProxBottom. No LXC or Proxmox configuration will change.</p>{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" onClick={()=>setRemove(false)} disabled={busy}>Cancel</button><button className="primary" onClick={removeHost} disabled={busy}>Remove</button></footer></div></Modal>}
+ </div>
+}

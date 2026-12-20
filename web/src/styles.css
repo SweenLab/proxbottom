@@ -30,3 +30,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
 
 .wordmark-text{display:flex;flex-direction:column;gap:3px;line-height:1.08}.wordmark-text small{font-size:12px;font-weight:400;color:#f4dddf;letter-spacing:0}@media(max-width:650px){.wordmark-text small{font-size:9px}}
+
+.pve-add{margin:18px 0;width:100%}.pve-lxc-list{padding:0 18px 10px}.pve-lxc{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-top:1px solid var(--color-border)}.pve-lxc small{display:block;margin-top:5px}.top-actions [aria-pressed="true"]{border-color:var(--color-peach);color:var(--color-peach)}@media(max-width:650px){.top-actions{flex-wrap:wrap;justify-content:flex-end}.pve-lxc{flex-wrap:wrap}.pve-add{width:auto}}
+
+.pve-link{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px}.pve-link label{display:flex;flex-direction:column;gap:4px}.pve-link select{background:#211c26;color:inherit;border:1px solid #56444c;border-radius:6px;padding:6px;max-width:240px}

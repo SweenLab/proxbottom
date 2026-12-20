@@ -1,0 +1,137 @@
+package server
+
+import (
+	"github.com/SweenLab/proxbottom/internal/hosts"
+	"github.com/SweenLab/proxbottom/internal/proxmox"
+	"net/http"
+	"strconv"
+)
+
+func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
+	register("GET /api/proxmox", func(w http.ResponseWriter, r *http.Request) {
+		rows, err := s.ListPVE(r.Context())
+		if err != nil {
+			fail(w, 500, "could not load Proxmox hosts")
+			return
+		}
+		writeJSON(w, 200, rows)
+	})
+	register("POST /api/proxmox/probe", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Address string `json:"address"`
+			Port    int    `json:"port"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		pin, err := proxmox.Observe(r.Context(), in.Address, in.Port)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"fingerprint": pin})
+	})
+	register("POST /api/proxmox", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			proxmox.Host
+			Secret   string `json:"secret"`
+			Verified bool   `json:"verified"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Verified {
+			fail(w, 400, "verify the TLS certificate fingerprint first")
+			return
+		}
+		if err := s.AddPVE(r.Context(), in.Host, in.Secret); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 201, map[string]bool{"ok": true})
+	})
+	register("DELETE /api/proxmox/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.RemovePVE(r.Context(), r.PathValue("name")); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	register("GET /api/proxmox/{name}/links", func(w http.ResponseWriter, r *http.Request) {
+		links, err := s.PVELinks(r.Context(), r.PathValue("name"))
+		if err != nil {
+			fail(w, 400, "could not load LXC links")
+			return
+		}
+		writeJSON(w, 200, links)
+	})
+	register("PUT /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/link", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			SSHHost string `json:"ssh_host"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil || vmid < 100 || vmid > 999999999 {
+			fail(w, 400, "invalid LXC ID")
+			return
+		}
+		if err = s.SetPVELink(r.Context(), r.PathValue("name"), r.PathValue("node"), vmid, in.SSHHost); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+
+	withClient := func(handler func(http.ResponseWriter, *http.Request, *proxmox.Client)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			c, err := s.PVEClient(r.Context(), r.PathValue("name"))
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			handler(w, r, c)
+		}
+	}
+	register("GET /api/proxmox/{name}/inventory", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		inv, err := c.Inventory(r.Context())
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, inv)
+	}))
+	register("POST /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/action", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		var in struct {
+			Action    string `json:"action"`
+			Confirmed bool   `json:"confirmed"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Confirmed {
+			fail(w, 400, "confirm the LXC action first")
+			return
+		}
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil {
+			fail(w, 400, "invalid LXC ID")
+			return
+		}
+		upid, err := c.Action(r.Context(), r.PathValue("node"), vmid, in.Action)
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 202, map[string]string{"upid": upid})
+	}))
+	register("GET /api/proxmox/{name}/nodes/{node}/task", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		status, err := c.Task(r.Context(), r.PathValue("node"), r.URL.Query().Get("upid"))
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, status)
+	}))
+}
