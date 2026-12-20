@@ -16,11 +16,11 @@ The Proxmox preview also supports independent HTTPS API-token connections, LXC i
 
 ## Setup
 
-Requires Docker and Docker Compose. No management agents are needed on the remote hosts. There are two installation options: run the published container image (recommended once available), or build from source.
+Requires Docker and Docker Compose. No management agents are needed on the remote hosts. There are two installation options: run the published container image (recommended), or build from source.
 
 ### Option A — Docker Compose only (no Git or source checkout)
 
-The preview image is **not yet publicly available**. Registry publishing must succeed and anonymous pulls must be verified before using this option.
+The preview image is published as a [public GitHub container package](https://github.com/users/SweenLab/packages/container/package/proxbottom). The first external deployment is being validated; this is not a stable production release.
 
 Create a directory for ProxBottom, for example `/opt/proxbottom`, and save the contents below as `docker-compose.yml`. You can also copy [compose.preview.yaml](compose.preview.yaml) directly.
 
