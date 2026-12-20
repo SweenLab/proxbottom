@@ -35,6 +35,12 @@ func run() error {
 	defer stop()
 	addr := env("DOCKBOTTOM_ADDR", "127.0.0.1:8080")
 	dataDir := env("DOCKBOTTOM_DATA_DIR", "./data")
+	if len(os.Args) > 1 {
+		if os.Args[1] != "host" {
+			return errors.New("unknown command; run 'dockbottom host --help'")
+		}
+		return runHosts(ctx, dataDir, os.Args[2:])
+	}
 	webDir := env("DOCKBOTTOM_WEB_DIR", "./web/dist")
 	if stat, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil || stat.IsDir() {
 		return fmt.Errorf("frontend build missing: build the React app first")

@@ -14,6 +14,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test SSH discovery against an isolated Docker fixture
+        env:
+          DOCKBOTTOM_TEST_DOCKER: "1"
+        run: go test ./... -count=1 -v
       - name: Build and start the single service
         run: docker compose up --build -d --wait --wait-timeout 120
       - name: Verify API, static UI and database persistence

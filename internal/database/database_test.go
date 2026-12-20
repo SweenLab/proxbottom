@@ -51,3 +51,31 @@ func TestRejectFutureSchema(t *testing.T) {
 		t.Fatal("expected future schema to be rejected")
 	}
 }
+
+func TestMigrateV1PreservesData(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "dockbottom.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `DROP TABLE compose_overrides; DROP TABLE hosts;
+	UPDATE app_meta SET value='1' WHERE key='schema_version';
+	INSERT INTO app_meta VALUES ('kept','yes');
+	PRAGMA user_version=1;`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = Ready(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if err = db.QueryRowContext(ctx, "SELECT value FROM app_meta WHERE key='kept'").Scan(&value); err != nil || value != "yes" {
+		t.Fatal("v1 data lost")
+	}
+}

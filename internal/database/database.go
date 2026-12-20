@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // Open creates or opens the database and applies the supported schema.
 // Future schema changes must be explicit, transactional migrations.
@@ -62,8 +62,10 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	switch version {
-	case 0:
+	if version < 0 || version > schemaVersion {
+		return fmt.Errorf("unsupported database schema version %d (expected at most %d)", version, schemaVersion)
+	}
+	if version == 0 {
 		if _, err := tx.ExecContext(ctx, `
 			CREATE TABLE app_meta (
 				key TEXT PRIMARY KEY NOT NULL,
@@ -74,10 +76,31 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		`); err != nil {
 			return fmt.Errorf("initialize schema: %w", err)
 		}
-	case schemaVersion:
-		// Already initialized. Reopening must not overwrite existing data.
-	default:
-		return fmt.Errorf("unsupported database schema version %d (expected at most %d)", version, schemaVersion)
+		version = 1
+	}
+	if version == 1 {
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TABLE hosts (
+				id TEXT PRIMARY KEY NOT NULL,
+				name TEXT NOT NULL UNIQUE,
+				address TEXT NOT NULL,
+				port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535),
+				username TEXT NOT NULL,
+				fingerprint TEXT NOT NULL,
+				auth TEXT NOT NULL CHECK(auth IN ('key', 'password')),
+				UNIQUE(address, port, username)
+			);
+			CREATE TABLE compose_overrides (
+				host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+				project TEXT NOT NULL,
+				config TEXT NOT NULL,
+				PRIMARY KEY(host_id, project)
+			);
+			UPDATE app_meta SET value='2' WHERE key='schema_version';
+			PRAGMA user_version = 2;
+		`); err != nil {
+			return fmt.Errorf("migrate hosts schema: %w", err)
+		}
 	}
 
 	return tx.Commit()
@@ -91,7 +114,7 @@ func Ready(ctx context.Context, db *sql.DB) error {
 	).Scan(&v); err != nil {
 		return err
 	}
-	if v != "1" {
+	if v != "2" {
 		return fmt.Errorf("unexpected database schema marker")
 	}
 	return nil
