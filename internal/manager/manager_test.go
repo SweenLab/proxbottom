@@ -69,7 +69,9 @@ func TestScheduleAndQueue(t *testing.T) {
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("duplicate scheduled job: %+v %v", jobs, err)
 	}
-	if _, err = db.Exec("UPDATE update_jobs SET status='running'"); err != nil {
+	steps := startStep(nil, "Connecting to host", "", 10)
+	steps = startStep(steps, "Pulling images", "docker compose pull --policy always", 12)
+	if _, err = db.Exec("UPDATE update_jobs SET status='running',steps=?", encodeSteps(steps)); err != nil {
 		t.Fatal(err)
 	}
 	if err = m.Recover(ctx); err != nil {
@@ -78,6 +80,9 @@ func TestScheduleAndQueue(t *testing.T) {
 	jobs, err = m.Jobs(ctx)
 	if err != nil || jobs[0].Status != "interrupted" {
 		t.Fatalf("recovery failed: %+v %v", jobs, err)
+	}
+	if len(jobs[0].Steps) != 2 || jobs[0].Steps[0].Status != "success" || jobs[0].Steps[0].Finished == nil || *jobs[0].Steps[0].Finished != 12 || jobs[0].Steps[1].Status != "interrupted" || jobs[0].Steps[1].Finished == nil {
+		t.Fatalf("incorrect recovered steps: %+v", jobs[0].Steps)
 	}
 	if err = m.tickSchedules(ctx, future+86400); err != nil {
 		t.Fatal(err)

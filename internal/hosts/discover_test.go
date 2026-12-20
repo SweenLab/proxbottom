@@ -375,7 +375,7 @@ func TestRealDockerComposeLabels(t *testing.T) {
 			if err := os.WriteFile(second, []byte("services:\n  demo:\n    labels:\n      test.fixture: updated\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := Update(context.Background(), h, ssh.PublicKeys(key), project, c, func(stage string) { t.Log(stage) }); err != nil {
+			if err := Update(context.Background(), h, ssh.PublicKeys(key), project, c, func(stage UpdateStage) { t.Log(stage.Label) }); err != nil {
 				t.Fatal(err)
 			}
 			after, err := Discover(context.Background(), h, ssh.PublicKeys(key), nil)

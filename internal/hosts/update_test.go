@@ -14,7 +14,7 @@ func TestUpdateStopsOnFailure(t *testing.T) {
 	if err != nil || !strings.Contains(prefix, "'\"'\"'") {
 		t.Fatalf("invalid shell escaping: %v %s", err, prefix)
 	}
-	for _, fail := range []string{"config --quiet", "pull --policy always", ""} {
+	for _, fail := range []string{"config --quiet", "pull --policy always", "up -d --no-build --pull never --wait --wait-timeout 120", ""} {
 		t.Run(fail, func(t *testing.T) {
 			key := randomSigner(t)
 			h, _, commands := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(command string) ([]byte, error) {
@@ -26,13 +26,23 @@ func TestUpdateStopsOnFailure(t *testing.T) {
 				}
 				return nil, nil
 			})
-			err := Update(context.Background(), h, ssh.PublicKeys(key), "demo", c, func(string) {})
+			var stages []UpdateStage
+			err := Update(context.Background(), h, ssh.PublicKeys(key), "demo", c, func(stage UpdateStage) { stages = append(stages, stage) })
 			want := int32(3)
 			if fail == "config --quiet" {
 				want = 1
 			}
 			if fail == "pull --policy always" {
 				want = 2
+			}
+			if len(stages) != int(want) {
+				t.Fatalf("unexpected stages: %+v", stages)
+			}
+			commandsExpected := []string{"docker compose config --quiet", "docker compose pull --policy always", "docker compose up -d --no-build --pull never --wait --wait-timeout 120"}
+			for i, stage := range stages {
+				if stage.Command != commandsExpected[i] || stage.Label == "" {
+					t.Fatalf("unexpected stage: %+v", stage)
+				}
 			}
 			if (err != nil) != (fail != "") || commands.Load() != want {
 				t.Fatalf("failure %q: %v, received %d commands; expected %d", fail, err, commands.Load(), want)

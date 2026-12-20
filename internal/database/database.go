@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // Open creates or opens the database and applies the supported schema.
 // Future schema changes must be explicit, transactional migrations.
@@ -161,6 +161,18 @@ func initialize(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate Proxmox hosts: %w", err)
 		}
 	}
+	if version == 3 {
+		version = 4
+	}
+	if version == 4 {
+		if _, err := tx.ExecContext(ctx, `
+			ALTER TABLE update_jobs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+			UPDATE app_meta SET value='5' WHERE key='schema_version';
+			PRAGMA user_version=5;
+		`); err != nil {
+			return fmt.Errorf("migrate update activity steps: %w", err)
+		}
+	}
 	return tx.Commit()
 }
 
@@ -172,7 +184,7 @@ func Ready(ctx context.Context, db *sql.DB) error {
 	).Scan(&v); err != nil {
 		return err
 	}
-	if v != "4" {
+	if v != fmt.Sprint(schemaVersion) {
 		return fmt.Errorf("unexpected database schema marker")
 	}
 	return nil

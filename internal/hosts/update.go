@@ -38,10 +38,16 @@ func composePrefix(project string, c ComposeContext) (string, error) {
 	return "cd " + quote(c.WorkingDir) + " && " + strings.Join(args, " "), nil
 }
 
+// UpdateStage is a fixed, secret-free description of a command actually attempted.
+type UpdateStage struct {
+	Label   string
+	Command string
+}
+
 // Update runs only a confirmed project context, never down, prune, or remove-orphans.
 // It stops if validation or pull fails. No remote stdout/stderr is persisted because
 // Compose may emit interpolated secrets. A failed apply may have partially changed services.
-func Update(ctx context.Context, h Host, auth ssh.AuthMethod, project string, c ComposeContext, progress func(string)) error {
+func Update(ctx context.Context, h Host, auth ssh.AuthMethod, project string, c ComposeContext, progress func(UpdateStage)) error {
 	prefix, err := composePrefix(project, c)
 	if err != nil {
 		return err
@@ -58,7 +64,7 @@ func Update(ctx context.Context, h Host, auth ssh.AuthMethod, project string, c 
 		{"pull --policy always", "Pulling images", "image pull failed; containers were not recreated"},
 		{"up -d --no-build --pull never --wait --wait-timeout 120", "Applying and waiting for services", "apply failed or timed out; inspect the target stack before retrying"},
 	} {
-		progress(step.stage)
+		progress(UpdateStage{Label: step.stage, Command: "docker compose " + step.command})
 		session, err := client.NewSession()
 		if err != nil {
 			return fmt.Errorf("%s: could not open SSH session", step.stage)

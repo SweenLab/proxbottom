@@ -3,7 +3,8 @@ export type ComposeContext = {source?:string;working_dir:string;config_files:str
 export type Container = {id:string;name:string;image:string;state:string;health?:string;service?:string}
 export type Stack = {project:string;containers:Container[];context?:ComposeContext;warning?:string}
 export type Inventory = {host:string;stacks:Stack[];standalone:Container[];discovered_at:string}
-export type Job = {id:number;host:string;project:string;trigger:string;status:string;message:string;created_at:number;started_at:number|null;finished_at:number|null}
+export type JobStep = {label:string;command?:string;status:string;started_at:number;finished_at:number|null}
+export type Job = {id:number;host:string;project:string;trigger:string;status:string;message:string;created_at:number;started_at:number|null;finished_at:number|null;steps?:JobStep[]}
 export type Schedule = {host:string;project:string;interval_hours:number;next_at:number}
 export type Api = <T>(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>
 export const hostPath=(name:string)=>'/api/hosts/'+encodeURIComponent(name)

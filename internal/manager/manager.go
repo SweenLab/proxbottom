@@ -12,16 +12,45 @@ import (
 
 type Manager struct{ Store hosts.Store }
 type Job struct {
-	ID       int64  `json:"id"`
-	Host     string `json:"host"`
-	Project  string `json:"project"`
-	Trigger  string `json:"trigger"`
+	ID       int64     `json:"id"`
+	Host     string    `json:"host"`
+	Project  string    `json:"project"`
+	Trigger  string    `json:"trigger"`
+	Status   string    `json:"status"`
+	Message  string    `json:"message"`
+	Created  int64     `json:"created_at"`
+	Started  *int64    `json:"started_at"`
+	Finished *int64    `json:"finished_at"`
+	Steps    []JobStep `json:"steps"`
+}
+
+// JobStep records actual execution stages, not raw SSH/Compose output.
+type JobStep struct {
+	Label    string `json:"label"`
+	Command  string `json:"command,omitempty"`
 	Status   string `json:"status"`
-	Message  string `json:"message"`
-	Created  int64  `json:"created_at"`
-	Started  *int64 `json:"started_at"`
+	Started  int64  `json:"started_at"`
 	Finished *int64 `json:"finished_at"`
 }
+
+func startStep(steps []JobStep, label, command string, at int64) []JobStep {
+	finishStep(steps, "success", at)
+	return append(steps, JobStep{Label: label, Command: command, Status: "running", Started: at})
+}
+
+func finishStep(steps []JobStep, status string, at int64) {
+	if len(steps) > 0 && steps[len(steps)-1].Status == "running" {
+		last := &steps[len(steps)-1]
+		last.Status, last.Finished = status, &at
+	}
+}
+
+// The bounded list consists only of fixed strings and timestamps.
+func encodeSteps(steps []JobStep) string {
+	raw, _ := json.Marshal(steps)
+	return string(raw)
+}
+
 type Schedule struct {
 	Host    string `json:"host"`
 	Project string `json:"project"`
@@ -105,7 +134,7 @@ func (m Manager) Schedules(ctx context.Context) ([]Schedule, error) {
 	return out, rows.Err()
 }
 func (m Manager) Jobs(ctx context.Context) ([]Job, error) {
-	rows, err := m.Store.DB.QueryContext(ctx, "SELECT j.id,h.name,j.project,j.trigger,j.status,j.message,j.created_at,j.started_at,j.finished_at FROM update_jobs j JOIN hosts h ON h.id=j.host_id ORDER BY j.id DESC LIMIT 100")
+	rows, err := m.Store.DB.QueryContext(ctx, "SELECT j.id,h.name,j.project,j.trigger,j.status,j.message,j.created_at,j.started_at,j.finished_at,j.steps FROM update_jobs j JOIN hosts h ON h.id=j.host_id ORDER BY j.id DESC LIMIT 100")
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +142,11 @@ func (m Manager) Jobs(ctx context.Context) ([]Job, error) {
 	out := []Job{}
 	for rows.Next() {
 		var j Job
-		if err := rows.Scan(&j.ID, &j.Host, &j.Project, &j.Trigger, &j.Status, &j.Message, &j.Created, &j.Started, &j.Finished); err != nil {
+		var steps string
+		if err := rows.Scan(&j.ID, &j.Host, &j.Project, &j.Trigger, &j.Status, &j.Message, &j.Created, &j.Started, &j.Finished, &steps); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(steps), &j.Steps); err != nil {
 			return nil, err
 		}
 		out = append(out, j)
@@ -123,7 +156,11 @@ func (m Manager) Jobs(ctx context.Context) ([]Job, error) {
 
 // On restart do not silently rerun operations that may have partially applied.
 func (m Manager) Recover(ctx context.Context) error {
-	_, err := m.Store.DB.ExecContext(ctx, "UPDATE update_jobs SET status='interrupted',message='ProxBottom restarted; inspect the target before retrying',finished_at=? WHERE status='running'", time.Now().Unix())
+	now := time.Now().Unix()
+	_, err := m.Store.DB.ExecContext(ctx, `UPDATE update_jobs SET status='interrupted',message='ProxBottom restarted; inspect the target before retrying',finished_at=?,
+		steps=CASE WHEN json_extract(steps,'$[#-1].status')='running'
+		THEN json_set(steps,'$[#-1].status','interrupted','$[#-1].finished_at',?) ELSE steps END
+		WHERE status='running'`, now, now)
 	return err
 }
 
@@ -187,7 +224,9 @@ func (m Manager) runNext(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r, err := m.Store.DB.ExecContext(ctx, "UPDATE update_jobs SET status='running',started_at=?,message='Connecting' WHERE id=? AND status='queued'", time.Now().Unix(), id)
+	started := time.Now().Unix()
+	steps := startStep(nil, "Connecting to host", "", started)
+	r, err := m.Store.DB.ExecContext(ctx, "UPDATE update_jobs SET status='running',started_at=?,message='Connecting',steps=? WHERE id=? AND status='queued'", started, encodeSteps(steps), id)
 	if err != nil {
 		return err
 	}
@@ -207,8 +246,9 @@ func (m Manager) runNext(ctx context.Context) error {
 		if authErr != nil {
 			err = authErr
 		} else {
-			err = hosts.Update(ctx, h, auth, project, c, func(stage string) {
-				_, _ = m.Store.DB.ExecContext(ctx, "UPDATE update_jobs SET message=? WHERE id=?", stage, id)
+			err = hosts.Update(ctx, h, auth, project, c, func(stage hosts.UpdateStage) {
+				steps = startStep(steps, stage.Label, stage.Command, time.Now().Unix())
+				_, _ = m.Store.DB.ExecContext(ctx, "UPDATE update_jobs SET message=?,steps=? WHERE id=?", stage.Label, encodeSteps(steps), id)
 			})
 		}
 	}
@@ -220,7 +260,9 @@ func (m Manager) runNext(ctx context.Context) error {
 	}
 	finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err = m.Store.DB.ExecContext(finish, "UPDATE update_jobs SET status=?,message=?,finished_at=? WHERE id=?", status, message, time.Now().Unix(), id)
+	ended := time.Now().Unix()
+	finishStep(steps, status, ended)
+	_, err = m.Store.DB.ExecContext(finish, "UPDATE update_jobs SET status=?,message=?,finished_at=?,steps=? WHERE id=?", status, message, ended, encodeSteps(steps), id)
 	return err
 }
 
