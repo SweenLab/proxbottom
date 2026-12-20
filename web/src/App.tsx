@@ -1,72 +1,58 @@
-import { useEffect, useState } from 'react'
-import brand from '../../assets/branding/dockbottom-brand.png'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import mark from '../../assets/branding/proxbottom-mark.svg'
+import brand from '../../assets/branding/proxbottom-brand.png'
+import { AddHost, Configure, UpdateDialog, ScheduleDialog, PublicKeyDialog, Modal } from './Dialogs'
+import { request, message, hostPath, formatTime, type Api, type Host, type Inventory, type Stack, type Container, type Job, type Schedule } from './api'
 
-type HealthState = 'checking' | 'ready' | 'degraded' | 'unreachable'
+type Dialog = {type:'host'}|{type:'configure';stack?:Stack}|{type:'update'|'schedule';stack:Stack}|{type:'key';initial:string}|{type:'remove'}
 
-async function readHealth(signal: AbortSignal): Promise<HealthState> {
-  const response = await fetch('/api/health', { signal, cache: 'no-store' })
-  if (response.status !== 200 && response.status !== 503) return 'unreachable'
-  const health: unknown = await response.json()
-  if (typeof health !== 'object' || health === null) return 'unreachable'
-  if ('status' in health && 'database' in health) {
-    if (response.ok && health.status === 'ready' && health.database === 'ready') return 'ready'
-    if (response.status === 503 && health.status === 'degraded') return 'degraded'
-  }
-  return 'unreachable'
+function Containers({items}:{items:Container[]}){
+ return <div className="container-table"><table><thead><tr><th>Containers ({items.length})</th><th>Image</th><th>Status</th></tr></thead><tbody>{items.map(c=><tr key={c.id}><td><span className={'state-dot '+(c.state==='running'&&c.health!=='unhealthy'?'good':'attention')}/>{c.name}</td><td className="image-cell">{c.image}</td><td><span className={'state '+(c.state==='running'&&c.health!=='unhealthy'?'good':'attention')}>{c.health||c.state}</span></td></tr>)}</tbody></table>{items.length===0&&<p className="muted small table-empty">No matching containers.</p>}</div>
 }
-
-const statusText: Record<HealthState, string> = {
-  checking: 'Checking service…',
-  ready: 'Service and database ready',
-  degraded: 'Database unavailable',
-  unreachable: 'Service unreachable',
+function StackCard({stack,schedule,job,open}:{stack:Stack;schedule?:Schedule;job?:Job;open:(dialog:Dialog)=>void}){
+ const [expanded,setExpanded]=useState(true)
+ const ready=stack.context?.source==='manual'&&stack.context.env_context_known
+ const busy=job?.status==='queued'||job?.status==='running'
+ return <article className="stack"><div className="stack-head"><button className="stack-title" aria-expanded={expanded} onClick={()=>setExpanded(x=>!x)}><span className={'chevron '+(expanded?'expanded':'')}>›</span><span><strong>{stack.project}</strong><small>{stack.context?.config_files.join(' · ')||'Compose path not detected'}</small></span></button><div className="stack-actions"><button className="secondary" disabled={busy} onClick={()=>open({type:'configure',stack})}>Configure</button><button className="primary" disabled={!ready||busy} title={!ready?'Confirm the Compose configuration first':undefined} onClick={()=>open({type:'update',stack})}>{busy?'Updating…':'Update stack'}</button><button className="pink" disabled={!ready||busy} onClick={()=>open({type:'schedule',stack})}>Schedule</button></div></div>
+ <div className="stack-meta"><span>Schedule: {schedule?<><strong>Every {schedule.interval_hours}h</strong><span className="pill">Active</span><small>Next: {formatTime(schedule.next_at)}</small></>:'Off'}</span><span>Last update: {job?<><span className={'job-status '+job.status}>{job.status}</span> {formatTime(job.finished_at||job.created_at)}</>:'Never'}</span></div>
+ {!ready&&<p className="notice">{stack.warning||'Confirm the Compose configuration before enabling updates.'}</p>}
+ {expanded&&<Containers items={stack.containers}/>}</article>
 }
-
-// This is a functional startup verification surface, not the final dashboard.
-// LAB-18 will define the dashboard layout and host-management workflows.
-export function App() {
-  const [state, setState] = useState<HealthState>('checking')
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const timeout = window.setTimeout(() => {
-      controller.abort()
-      setState('unreachable')
-    }, 5000)
-    readHealth(controller.signal)
-      .then((status) => {
-        if (!controller.signal.aborted) setState(status)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setState('unreachable')
-      })
-      .finally(() => window.clearTimeout(timeout))
-    return () => {
-      window.clearTimeout(timeout)
-      controller.abort()
-    }
-  }, [attempt])
-
-  const retry = () => {
-    setState('checking')
-    setAttempt((current) => current + 1)
-  }
-
-  return (
-    <main className="min-h-dvh flex items-center justify-center px-5 py-10">
-      <section className="w-full max-w-xl text-center" aria-labelledby="app-title">
-        <h1 className="sr-only" id="app-title">DockBottom</h1>
-        <img className="block w-full h-auto" src={brand} alt="DockBottom. A dependable bottom for your stacks. Agentless Docker management." width="1120" height="680" />
-        <div className="mt-8 border-t border-line pt-6">
-          <p className="status flex items-center justify-center gap-2" role="status" aria-live="polite">
-            <span aria-hidden="true" className={`status-dot ${state === 'ready' ? 'ready' : state === 'checking' ? 'checking' : 'error'}`} />
-            {statusText[state]}
-          </p>
-          <p className="mt-3 text-muted text-sm leading-relaxed">Development foundation. Host discovery and updates are not available yet.</p>
-          <button className="retry mt-5 rounded-md px-4 py-2 text-sm transition-colors disabled:opacity-50" type="button" onClick={retry} disabled={state === 'checking'}>Check again</button>
-        </div>
-      </section>
-    </main>
-  )
+function Login({onLogin}:{onLogin:(token:string)=>void}){
+ const [password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{const data=await request<{token:string}>('/api/login','','POST',{password});setPassword('');onLogin(data.token)}catch(e){setError(message(e))}finally{setBusy(false)}}
+ return <main className="login-page"><section className="login"><img src={brand} alt="ProxBottom — A dependable bottom for your homelab."/><form className="form" onSubmit={submit}><h1>Sign in</h1><label>Admin password<input required type="password" autoComplete="current-password" autoFocus value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p className="error" role="alert">{error}</p>}<button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section></main>
+}
+export function App(){
+ const [token,setToken]=useState(()=>sessionStorage.getItem('proxbottom-session')||'')
+ const [all,setAll]=useState<Host[]>([]),[selected,setSelected]=useState(''),[inventory,setInventory]=useState<Inventory|null>(null),[jobs,setJobs]=useState<Job[]>([]),[schedules,setSchedules]=useState<Schedule[]>([])
+ const [dialog,setDialog]=useState<Dialog|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[removeBusy,setRemoveBusy]=useState(false)
+ const signIn=(t:string)=>{sessionStorage.setItem('proxbottom-session',t);setToken(t)}
+ const logoutLocal=useCallback(()=>{sessionStorage.removeItem('proxbottom-session');setToken('');setAll([]);setSelected('');setInventory(null);setDialog(null);setError('');setNotice('')},[])
+ const api:Api=useCallback(async<T,>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>=>{try{return await request<T>(path,token,method,body,signal)}catch(e){if(message(e)==='Sign in required')logoutLocal();throw e}},[token,logoutLocal])
+ const loadHosts=useCallback(async()=>{try{const data=await api<Host[]>('/api/hosts');setAll(data);setSelected(old=>data.some(h=>h.name===old)?old:data[0]?.name||'')}catch(e){setError(message(e))}},[api])
+ const loadActivity=useCallback(async()=>{try{const [j,s]=await Promise.all([api<Job[]>('/api/jobs'),api<Schedule[]>('/api/schedules')]);setJobs(j);setSchedules(s)}catch(e){setError(message(e))}},[api])
+ const refreshInventory=useCallback(async(name:string,signal?:AbortSignal)=>{if(!name)return;setLoading(true);setError('');try{const data=await api<Inventory>(hostPath(name)+'/inventory','GET',undefined,signal);if(!signal?.aborted)setInventory(data)}catch(e){if(!signal?.aborted)setError(message(e))}finally{if(!signal?.aborted)setLoading(false)}},[api])
+ useEffect(()=>{if(!token)return;void loadHosts();void loadActivity();const timer=window.setInterval(()=>void loadActivity(),3000);return()=>window.clearInterval(timer)},[token,loadHosts,loadActivity])
+ useEffect(()=>{setInventory(null);setError('');setNotice('');if(!token||!selected)return;const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()},[selected,token,refreshInventory])
+ const latestFinished=jobs.find(j=>j.host===selected&&j.finished_at)?.finished_at
+ useEffect(()=>{if(token&&selected&&latestFinished){const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()}},[latestFinished,token,selected,refreshInventory])
+ const close=()=>setDialog(null)
+ const afterChange=(text:string,refresh=false)=>{close();setNotice(text);void loadActivity();if(refresh)void refreshInventory(selected)}
+ const host=all.find(h=>h.name===selected)
+ const chooseHost=(name:string)=>{setSelected(name);setDialog(null)}
+ if(!token)return <Login onLogin={signIn}/>
+ return <div className="app-shell"><header className="top-bar"><div className="wordmark"><img src={mark} alt=""/><div className="wordmark-text"><span>Prox<span>Bottom</span></span><small>A dependable bottom for your homelab.</small></div></div><div className="top-actions"><button className="secondary accent" onClick={()=>setDialog({type:'host'})}>＋ Add host</button><button className="text-button" onClick={()=>{void api('/api/logout','POST').catch(()=>{});logoutLocal()}}>Sign out</button></div></header>
+ <div className="workspace"><aside className="hosts"><div className="rail-title"><h2>Hosts</h2><button className="secondary small" onClick={()=>{void loadHosts();void refreshInventory(selected);void loadActivity()}} disabled={loading}>↻ Refresh</button></div><nav aria-label="Hosts">{all.map(h=><button key={h.name} className={'host-link '+(h.name===selected?'selected':'')} onClick={()=>chooseHost(h.name)}><span>{h.name}</span><small>{h.address}</small></button>)}</nav>{all.length===0&&<p className="muted small no-hosts">No hosts added yet.</p>}</aside>
+ <main className="main-content"><div className="main-heading"><div><h1>Stacks</h1>{host&&<p className="muted small">{host.name} · {host.address}:{host.port}{loading?' · Discovering…':inventory?' · '+new Date(inventory.discovered_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}</p>}</div>{host&&<div className="heading-actions"><button className="secondary" onClick={()=>setDialog({type:'configure'})}>＋ Register stack</button>{host.auth==='key'&&<button className="secondary" onClick={()=>setDialog({type:'key',initial:''})}>Public key</button>}<button className="text-button muted" onClick={()=>setDialog({type:'remove'})}>Remove host</button></div>}</div>
+ {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
+ {!host?<div className="empty"><img src={mark} alt=""/><h2>Add your first host</h2><p>Connect over SSH. ProxBottom will discover its existing Compose stacks.</p><button className="primary" onClick={()=>setDialog({type:'host'})}>＋ Add host</button></div>:inventory?.host===selected?<>{inventory.stacks.length===0&&<section className="empty compact"><h2>No Compose stacks found</h2><p>Register the Compose path manually if needed.</p><button className="secondary" onClick={()=>setDialog({type:'configure'})}>Register stack</button></section>}{inventory.stacks.map(stack=><StackCard key={selected+'/'+stack.project} stack={stack} schedule={schedules.find(s=>s.host===selected&&s.project===stack.project)} job={jobs.find(j=>j.host===selected&&j.project===stack.project)} open={setDialog}/>)}{inventory.standalone.length>0&&<section className="stack"><h2 className="section-heading">Standalone containers</h2><p className="muted small">Not managed by Compose. Updates are unavailable.</p><Containers items={inventory.standalone}/></section>}</>:loading?<p className="muted">Discovering stacks…</p>:<button className="secondary" onClick={()=>void refreshInventory(selected)}>Retry discovery</button>}
+ <section className="activity"><h2>Activity</h2>{jobs.length===0?<p className="muted small">No update jobs yet.</p>:<div className="activity-scroll"><table><thead><tr><th>Time</th><th>Stack</th><th>Status</th><th>Event</th></tr></thead><tbody>{jobs.map(j=><tr key={j.id}><td>{formatTime(j.created_at)}</td><td>{j.host} / {j.project}</td><td><span className={'job-status '+j.status}>{j.status}</span></td><td>{j.trigger} · {j.message||'Waiting for worker'}</td></tr>)}</tbody></table></div>}</section></main></div>
+ {dialog?.type==='host'&&<AddHost api={api} close={close} added={(h,key)=>{setAll(prev=>[...prev,h]);setSelected(h.name);if(key)setDialog({type:'key',initial:key});else close();void loadHosts()}}/>}
+ {dialog?.type==='configure'&&<Configure api={api} host={selected} stack={dialog.stack} close={close} saved={()=>afterChange('Compose configuration saved.',true)}/>}
+ {dialog?.type==='update'&&<UpdateDialog api={api} host={selected} stack={dialog.stack} close={close} saved={()=>afterChange('Update queued. Follow progress in Activity.')}/>}
+ {dialog?.type==='schedule'&&<ScheduleDialog api={api} host={selected} stack={dialog.stack} schedule={schedules.find(s=>s.host===selected&&s.project===dialog.stack.project)} close={close} saved={()=>afterChange('Schedule saved.')}/>}
+ {dialog?.type==='key'&&<PublicKeyDialog api={api} host={selected} initial={dialog.initial} close={()=>{close();void refreshInventory(selected)}}/>}
+ {dialog?.type==='remove'&&<Modal title={'Remove '+selected+'?'} close={close}><div className="form"><p>Removes its local credential and configuration only. It does not change any remote containers. Hosts with update history cannot be removed in this preview.</p><footer><button className="secondary" onClick={close}>Cancel</button><button className="primary" disabled={removeBusy} onClick={async()=>{setRemoveBusy(true);try{await api(hostPath(selected),'DELETE');close();setInventory(null);await loadHosts()}catch(e){close();setError(message(e))}finally{setRemoveBusy(false)}}}>Remove host</button></footer></div></Modal>}
+ </div>
 }

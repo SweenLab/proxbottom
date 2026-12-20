@@ -17,7 +17,7 @@ import (
 	"testing"
 	"text/template"
 
-	"github.com/SweenLab/dockbottom/internal/database"
+	"github.com/SweenLab/proxbottom/internal/database"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -313,7 +313,7 @@ func TestCredentialPersistence(t *testing.T) {
 // exact Docker inspection templates against actual Compose-generated labels.
 // It never uses the developer's or user's Docker engine by default.
 func TestRealDockerComposeLabels(t *testing.T) {
-	if os.Getenv("DOCKBOTTOM_TEST_DOCKER") != "1" {
+	if os.Getenv("PROXBOTTOM_TEST_DOCKER") != "1" {
 		t.Skip("isolated CI engine only")
 	}
 	dir := t.TempDir()
@@ -329,7 +329,7 @@ func TestRealDockerComposeLabels(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	project := "dockbottom-ci-fixture"
+	project := "proxbottom-ci-fixture"
 	args := []string{"compose", "--project-name", project, "--env-file", envfile, "-f", first, "-f", second}
 	t.Cleanup(func() {
 		_ = exec.Command("docker", append(append([]string{}, args...), "down")...).Run()
@@ -338,9 +338,14 @@ func TestRealDockerComposeLabels(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fixture setup: %v: %s", err, out)
 	}
+	c := ComposeContext{WorkingDir: dir, ConfigFiles: []string{first, second}, EnvFiles: []string{envfile}, EnvContextKnown: true, Source: "manual"}
+	prefix, err := composePrefix(project, c)
+	if err != nil {
+		t.Fatal(err)
+	}
 	key := randomSigner(t)
 	h, _, _ := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(command string) ([]byte, error) {
-		if command != listCommand && !strings.HasPrefix(command, inspectCommand+" ") {
+		if command != listCommand && !strings.HasPrefix(command, inspectCommand+" ") && command != prefix+" config --quiet" && command != prefix+" pull --policy always" && command != prefix+" up -d --no-build --pull never --wait --wait-timeout 120" {
 			return nil, errors.New("not permitted")
 		}
 		out, err := exec.Command("sh", "-c", command).Output()
@@ -358,7 +363,31 @@ func TestRealDockerComposeLabels(t *testing.T) {
 			if stack.Context == nil || len(stack.Context.ConfigFiles) != 2 || stack.Context.ConfigFiles[0] != first || stack.Context.ConfigFiles[1] != second || stack.Context.WorkingDir != dir {
 				t.Fatalf("actual Compose metadata wrong: %+v", stack)
 			}
-			return
+			old := stack.Containers[0].ID
+			if err := os.WriteFile(second, []byte("services:\n  demo:\n    labels:\n      test.fixture: updated\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := Update(context.Background(), h, ssh.PublicKeys(key), project, c, func(stage string) { t.Log(stage) }); err != nil {
+				t.Fatal(err)
+			}
+			after, err := Discover(context.Background(), h, ssh.PublicKeys(key), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, current := range after.Stacks {
+				if current.Project == project && len(current.Containers) == 1 {
+					if current.Containers[0].ID == old || current.Containers[0].State != "running" {
+						t.Fatal("expected a recreated running container")
+					}
+					id := current.Containers[0].ID
+					out, err := exec.Command("docker", "inspect", "--format", "{{index .Config.Labels \"test.fixture\"}}", id).Output()
+					if err != nil || strings.TrimSpace(string(out)) != "updated" {
+						t.Fatalf("expected changed label: %s %v", out, err)
+					}
+					return
+				}
+			}
+			t.Fatal("updated fixture not discovered")
 		}
 	}
 	t.Fatal("actual Compose project not discovered")

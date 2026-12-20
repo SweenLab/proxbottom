@@ -33,6 +33,7 @@ type ComposeContext struct {
 	ConfigFiles     []string `json:"config_files"`
 	EnvFiles        []string `json:"env_files,omitempty"`
 	EnvContextKnown bool     `json:"env_context_known"`
+	Profiles        []string `json:"profiles,omitempty"`
 }
 
 func validPath(p string) bool {
@@ -40,7 +41,7 @@ func validPath(p string) bool {
 }
 
 func (c ComposeContext) Valid() bool {
-	if !validPath(c.WorkingDir) || len(c.ConfigFiles) == 0 || len(c.ConfigFiles) > 64 || len(c.EnvFiles) > 64 {
+	if !validPath(c.WorkingDir) || len(c.ConfigFiles) == 0 || len(c.ConfigFiles) > 64 || len(c.EnvFiles) > 64 || len(c.Profiles) > 64 {
 		return false
 	}
 	for _, p := range c.ConfigFiles {
@@ -50,6 +51,11 @@ func (c ComposeContext) Valid() bool {
 	}
 	for _, p := range c.EnvFiles {
 		if !validPath(p) {
+			return false
+		}
+	}
+	for _, p := range c.Profiles {
+		if !profilePattern.MatchString(p) {
 			return false
 		}
 	}
@@ -97,21 +103,19 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 
 // Discover connects only to the specified host and executes the two fixed,
 // read-only Docker inspection commands. No shell fragments come from host labels.
-func Discover(ctx context.Context, h Host, auth ssh.AuthMethod, overrides map[string]ComposeContext) (Inventory, error) {
+func connect(ctx context.Context, h Host, auth ssh.AuthMethod) (*ssh.Client, func(), error) {
 	if err := h.Validate(); err != nil {
-		return Inventory{}, err
+		return nil, nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
 	address := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
-		return Inventory{}, fmt.Errorf("connect to SSH: %w", err)
+		return nil, nil, fmt.Errorf("connect to SSH: %w", err)
 	}
-	defer conn.Close()
+
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
+
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	pinMismatch := false
 	config := &ssh.ClientConfig{
@@ -127,14 +131,27 @@ func Discover(ctx context.Context, h Host, auth ssh.AuthMethod, overrides map[st
 	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, address, config)
 	if err != nil {
+		stop()
+		_ = conn.Close()
 		if pinMismatch {
-			return Inventory{}, errors.New("SSH host fingerprint mismatch; verify host identity independently before proceeding")
+			return nil, nil, errors.New("SSH host fingerprint mismatch; verify host identity independently before proceeding")
 		}
-		return Inventory{}, errors.New("SSH handshake or authentication failed; verify SSH access and credentials")
+		return nil, nil, errors.New("SSH handshake or authentication failed; verify SSH access and credentials")
 	}
 	client := ssh.NewClient(c, chans, reqs)
-	defer client.Close()
+
 	_ = conn.SetDeadline(time.Time{})
+	return client, func() { stop(); _ = client.Close(); _ = conn.Close() }, nil
+}
+
+func Discover(ctx context.Context, h Host, auth ssh.AuthMethod, overrides map[string]ComposeContext) (Inventory, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	client, closeClient, err := connect(ctx, h, auth)
+	if err != nil {
+		return Inventory{}, err
+	}
+	defer closeClient()
 	run := func(command string) ([]byte, error) {
 		session, err := client.NewSession()
 		if err != nil {

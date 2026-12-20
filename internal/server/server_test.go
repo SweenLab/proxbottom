@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SweenLab/dockbottom/internal/database"
+	"github.com/SweenLab/proxbottom/internal/database"
+	"github.com/SweenLab/proxbottom/internal/hosts"
+	"github.com/SweenLab/proxbottom/internal/manager"
 )
 
 func TestFoundationRoutes(t *testing.T) {
@@ -18,7 +20,7 @@ func TestFoundationRoutes(t *testing.T) {
 	if err := os.Mkdir(web, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte("DockBottom"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte("ProxBottom"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := database.Open(context.Background(), filepath.Join(tmp, "db.sqlite"))
@@ -26,16 +28,16 @@ func TestFoundationRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := New(db, web)
+	handler := New(db, web, manager.Manager{Store: hosts.Store{DB: db, DataDir: tmp}}, "fixture-admin-password")
 	cases := []struct {
 		method, path string
 		code         int
 		contains     string
 	}{
 		{"GET", "/api/health", http.StatusOK, `"database":"ready"`},
-		{"GET", "/", http.StatusOK, "DockBottom"},
+		{"GET", "/", http.StatusOK, "ProxBottom"},
 		{"POST", "/", http.StatusMethodNotAllowed, "method not allowed"},
-		{"GET", "/api/hosts", http.StatusNotFound, "not found"},
+		{"GET", "/api/hosts", http.StatusUnauthorized, "Sign in required"},
 		{"POST", "/api/health", http.StatusNotFound, "not found"},
 	}
 	for _, tc := range cases {

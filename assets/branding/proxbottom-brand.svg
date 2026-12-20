@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 340" width="560" height="340" role="img" aria-labelledby="title desc">
-  <title id="title">DockBottom</title>
-  <desc id="desc">A dependable bottom for your stacks. Agentless Docker management.</desc>
+  <title id="title">ProxBottom</title>
+  <desc id="desc">A dependable bottom for your homelab. Agentless Proxmox &amp; Docker management.</desc>
   <rect width="560" height="340" rx="12" fill="#19151d"/>
   <g fill="none" stroke-width="3">
     <path d="M37 18H96 M337 18H396" stroke="#d52d00"/>
@@ -12,7 +12,7 @@
     <path d="M50 29C69 10 95 32 94 56Q92 91 50 95Q8 91 6 56C5 32 31 10 50 29" stroke="#ff9a56"/>
     <path d="M50 29Q43 58 50 80M50 29Q56 7 78 8Q63 28 50 29" stroke="#d162a4"/>
   </g>
-  <text x="280" y="173" text-anchor="middle" fill="#f9f0ef" font-family="Avenir Next, sans-serif" font-size="47" font-weight="400">Dock<tspan fill="#ff9a56">Bottom</tspan></text>
-  <text x="280" y="223" text-anchor="middle" font-family="Avenir Next, sans-serif" font-size="24" font-weight="400" fill="#f4dddf">A dependable bottom for your stacks.</text>
-  <text x="280" y="306" text-anchor="middle" font-family="Avenir Next Condensed, sans-serif" font-size="17" font-weight="400" letter-spacing=".7" fill="#d162a4">AGENTLESS DOCKER MANAGEMENT</text>
+  <text x="280" y="173" text-anchor="middle" fill="#f9f0ef" font-family="Avenir Next, sans-serif" font-size="47" font-weight="400">Prox<tspan fill="#ff9a56">Bottom</tspan></text>
+  <text x="280" y="223" text-anchor="middle" font-family="Avenir Next, sans-serif" font-size="24" font-weight="400" fill="#f4dddf">A dependable bottom for your homelab.</text>
+  <text x="280" y="306" text-anchor="middle" font-family="Avenir Next Condensed, sans-serif" font-size="17" font-weight="400" letter-spacing=".7" fill="#d162a4">AGENTLESS PROXMOX &amp; DOCKER MANAGEMENT</text>
 </svg>

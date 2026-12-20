@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
-	"github.com/SweenLab/dockbottom/internal/database"
+	"github.com/SweenLab/proxbottom/internal/database"
+	"github.com/SweenLab/proxbottom/internal/manager"
 )
 
 type healthResponse struct {
@@ -17,9 +19,8 @@ type healthResponse struct {
 	Database string `json:"database"`
 }
 
-// New registers only the health endpoint and static frontend. No host
-// management or credential endpoints exist until authentication is implemented.
-func New(db *sql.DB, webDir string) http.Handler {
+// New registers public health/static routes and authenticated management routes.
+func New(db *sql.DB, webDir string, m manager.Manager, password string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -31,6 +32,7 @@ func New(db *sql.DB, webDir string) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, healthResponse{"ready", "ready"})
 	})
+	registerManagement(mux, m, password)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
@@ -44,6 +46,9 @@ func New(db *sql.DB, webDir string) http.Handler {
 		files.ServeHTTP(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")

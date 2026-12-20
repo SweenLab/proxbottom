@@ -1,16 +1,17 @@
-name: dockbottom
+name: proxbottom
 
 services:
-  dockbottom:
+  proxbottom:
     build: .
-    container_name: dockbottom
+    container_name: proxbottom
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${DOCKBOTTOM_PORT:-8080}:8080"
+      - "127.0.0.1:${PROXBOTTOM_PORT:-8080}:8080"
     environment:
       TZ: ${TZ:-UTC}
+      PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}
     volumes:
-      - dockbottom-data:/data
+      - proxbottom-data:/data
     read_only: true
     tmpfs:
       - /tmp
@@ -20,4 +21,4 @@ services:
       - no-new-privileges:true
 
 volumes:
-  dockbottom-data:
+  proxbottom-data:

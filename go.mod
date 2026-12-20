@@ -1,4 +1,4 @@
-module github.com/SweenLab/dockbottom
+module github.com/SweenLab/proxbottom
 
 go 1.26.0
 

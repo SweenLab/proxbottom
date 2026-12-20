@@ -91,7 +91,7 @@ func (s Store) Add(ctx context.Context, h Host, password []byte) (string, error)
 		if err != nil {
 			return "", err
 		}
-		block, err := ssh.MarshalPrivateKey(private, "dockbottom")
+		block, err := ssh.MarshalPrivateKey(private, "proxbottom")
 		if err != nil {
 			return "", err
 		}
@@ -224,8 +224,25 @@ func (s Store) SetOverride(ctx context.Context, h Host, project string, config C
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, "INSERT INTO compose_overrides(host_id,project,config) VALUES (?,?,?) ON CONFLICT(host_id,project) DO UPDATE SET config=excluded.config", h.ID, project, string(data))
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var active int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM update_jobs WHERE host_id=? AND project=? AND status IN ('queued','running')", h.ID, project).Scan(&active); err != nil {
+		return err
+	}
+	if active != 0 {
+		return errors.New("wait for the active update to finish before editing the context")
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO compose_overrides(host_id,project,config) VALUES (?,?,?) ON CONFLICT(host_id,project) DO UPDATE SET config=excluded.config", h.ID, project, string(data)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM schedules WHERE host_id=? AND project=?", h.ID, project); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s Store) Overrides(ctx context.Context, h Host) (map[string]ComposeContext, error) {
@@ -247,4 +264,29 @@ func (s Store) Overrides(ctx context.Context, h Host) (map[string]ComposeContext
 		out[name] = config
 	}
 	return out, rows.Err()
+}
+
+func (s Store) ByID(ctx context.Context, id string) (Host, error) {
+	var h Host
+	err := s.DB.QueryRowContext(ctx, "SELECT id,name,address,port,username,fingerprint,auth FROM hosts WHERE id=?", id).Scan(&h.ID, &h.Name, &h.Address, &h.Port, &h.Username, &h.Fingerprint, &h.Auth)
+	return h, err
+}
+
+// RemoveUnmanaged removes only local onboarding records with no update history.
+func (s Store) RemoveUnmanaged(ctx context.Context, h Host) error {
+	r, err := s.DB.ExecContext(ctx, "DELETE FROM hosts WHERE id=? AND NOT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=?)", h.ID, h.ID)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("host has update history; removal is not available in this preview")
+	}
+	if keyIDPattern.MatchString(h.ID) {
+		_ = os.Remove(filepath.Join(s.DataDir, "ssh", h.ID+".enc"))
+	}
+	return nil
 }

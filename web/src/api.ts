@@ -1,0 +1,18 @@
+export type Host = {name:string;address:string;port:number;username:string;fingerprint:string;auth:'key'|'password'}
+export type ComposeContext = {source?:string;working_dir:string;config_files:string[];env_files?:string[];env_context_known:boolean;profiles?:string[]}
+export type Container = {id:string;name:string;image:string;state:string;health?:string;service?:string}
+export type Stack = {project:string;containers:Container[];context?:ComposeContext;warning?:string}
+export type Inventory = {host:string;stacks:Stack[];standalone:Container[];discovered_at:string}
+export type Job = {id:number;host:string;project:string;trigger:string;status:string;message:string;created_at:number;started_at:number|null;finished_at:number|null}
+export type Schedule = {host:string;project:string;interval_hours:number;next_at:number}
+export type Api = <T>(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>
+export const hostPath=(name:string)=>'/api/hosts/'+encodeURIComponent(name)
+export const projectPath=(host:string,project:string)=>hostPath(host)+'/projects/'+encodeURIComponent(project)
+export async function request<T>(path:string,token:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
+  const response=await fetch(path,{method,signal,cache:'no-store',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body!==undefined?JSON.stringify(body):undefined})
+  const data=await response.json().catch(()=>null)
+  if(!response.ok)throw new Error(data?.error||'Request failed ('+response.status+')')
+  return data as T
+}
+export function message(error:unknown){return error instanceof Error?error.message:'Something went wrong'}
+export const formatTime=(seconds:number)=>new Date(seconds*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})

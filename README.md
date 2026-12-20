@@ -1,138 +1,95 @@
 <p align="center">
-  <img src="assets/branding/dockbottom-brand.png" alt="DockBottom — A dependable bottom for your stacks." width="560">
+  <img src="assets/branding/proxbottom-brand.png" alt="ProxBottom — A dependable bottom for your homelab." width="560">
 </p>
 
-# DockBottom
+# ProxBottom
 
-**A dependable bottom for your stacks.**
+**A dependable bottom for your homelab.**
 
-DockBottom is an early-stage, open-source project for simple, self-hosted, agentless Docker Compose management.
+An open-source, self-hosted, agentless Proxmox and Docker manager from SweenLab.
 
-## Project goals
+## Development preview
 
-- Connect to existing Docker hosts over SSH without deploying management agents.
-- Discover existing Compose projects, with a manual path fallback.
-- Provide one uncomplicated dashboard for container and stack status.
-- Run deliberate manual and opt-in scheduled Compose pulls and updates using the original project configuration.
-- Keep credentials protected and log update operations; never require a publicly exposed Docker socket.
+This preview implements the Docker management foundation: password-protected web access, SSH host enrollment (password or a generated per-host key), Compose discovery, explicit confirmation of the deployment context, manual pull/update, recurring opt-in updates and operation history. No per-host agent or Docker socket mount.
 
-## Current status
+Proxmox inventory, LXC lifecycle, backups, creation/provisioning, Compose and configuration editors, and native companion apps are **planned, not implemented yet**. Do not use this preview for unattended production updates. Test with a disposable Compose stack first.
 
-Early development. The Go HTTP service initializes SQLite, reports readiness via `/api/health`, and serves a React/TypeScript startup view. Local operator-only SSH enrollment and read-only Compose discovery are available through the CLI. The browser UI cannot access enrolled hosts or credentials yet. Container actions, scheduling, and web authentication are not implemented. **Not for production management.** There is no published Docker image yet.
+## Setup
 
-## Run the development foundation with Docker Compose
-
-Clone the repository on a Docker-enabled development machine.
+Requires Docker and Docker Compose. On a dedicated test host:
 
 ```bash
-git clone https://github.com/SweenLab/dockbottom.git
-cd dockbottom
+git clone https://github.com/SweenLab/proxbottom.git
+cd proxbottom
+```
+
+Copy the example configuration:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+nano .env
+```
+
+Choose a unique admin password of at least 12 characters. Set the timezone as needed. Docker Compose reads the .env file; do not commit it.
+
+```bash
 docker compose up --build -d
 ```
 
-Open http://127.0.0.1:8080 on that machine. Verify the service:
+The default published address is http://127.0.0.1:8080. Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. There is no published prebuilt image yet.
 
-```bash
-docker compose ps
-curl -fsS http://127.0.0.1:8080/api/health
-```
+## First use
 
-Expected readiness response:
+1. Sign in with the admin password.
+2. Add an SSH-accessible Docker host. Independently verify its SSH host-key fingerprint before accepting it. Use password or generated key authentication; for key authentication, authorize the displayed public key on the target.
+3. Select the host and let ProxBottom discover its running and stopped containers and Compose stacks.
+4. Confirm the exact working directory, ordered Compose files, custom environment files and profiles. Inspect the original deployment context; labels do not capture every invocation option or shell variable.
+5. Use **Update** to validate and pull images, then apply the Compose configuration and wait for services. This may restart or start services in the stack. Review activity and verify health afterwards.
+6. Enable a schedule per stack only after testing it. Schedules are off by default. Intervals are 1–720 hours; the first run occurs after the interval. A missed interval does not create a burst of catch-up jobs.
 
-```json
-{"status":"ready","database":"ready"}
-```
+No update removes volumes or runs Compose down, prune or remove-orphans. Failed apply operations may leave partial changes. Do not assume that every image update is backwards compatible. Keep backups and review release notes. Interrupted operations require inspection before retrying.
 
-The service binds to loopback by default. Do not publish it or use a public tunnel at this development stage. The single runtime container runs as an unprivileged user and persists SQLite in the named `dockbottom-data` volume. No Docker socket is mounted, no management agents are needed, and no remote write actions are available.
+## Security and persistence
 
-Stop it without deleting persistent data:
+The application runs as an unprivileged user and persists SQLite and encrypted SSH credentials in the named proxbottom-data volume. SSH connections pin the verified host key. AES-256-GCM protects stored credentials, but anyone controlling the process or the full data volume can decrypt them. Secure the volume and backups. Treat any Docker-capable SSH account as highly privileged.
 
-```bash
-docker compose down
-```
+Development preview credentials and database names from the previous DockBottom scaffold are not automatically migrated to the renamed Compose volume. Preserve the old volume if needed. No production migration has been performed.
 
-Optional environment variables for Compose: `DOCKBOTTOM_PORT` (default 8080) and `TZ` (default UTC). The internal port remains 8080.
+## Roadmap
 
-## Read-only discovery (development CLI)
+- Independent Proxmox host discovery and host → LXC → Compose → container hierarchy.
+- LXC start, graceful shutdown, restart, OS updates, backup trigger and backup scheduling.
+- Creation wizard, incorporating SweenLab's LXC Creator where appropriate, installing user-selected tools, creating/editing Compose, env and configuration files, and stack controls.
+- Preserve Proxmox as the interface for advanced hardware, network and destructive changes.
+- Optional scoped integrations and companion apps later.
 
-Host enrollment supports **either SSH password or a generated per-host Ed25519 key**.
-Verify the remote SSH server fingerprint independently (from its trusted console, not an unverified network scan). The client requires a matching SHA256 fingerprint of the negotiated host key before authenticating. The remote SSH account must already be able to run Docker inspection commands; Docker access is highly privileged. Do not grant new access to production hosts just to test this preview.
+## Development
 
-See the CLI help:
-
-```bash
-docker compose exec dockbottom /app/dockbottom host --help
-```
-
-For key authentication, use `host add` with `--auth key` (default), and authorize the printed public key on the intended account only after approval. For password authentication, use `--auth password`; the CLI prompts without echoing the password. Never pass a password as a command-line argument. Enrollment stores connection metadata and encrypted credential files; it makes no remote connection.
-
-For an enrolled host named `test-host`:
-
-```bash
-docker compose exec dockbottom /app/dockbottom host discover --name test-host
-```
-
-Discovery uses `docker ps -a` and a restricted `docker inspect` template. It includes stopped containers, grouped by Compose project, with standalone containers listed separately. Compose working directory, ordered config files, and environment-file paths are inferred from labels when present and consistent. It never reads Compose file contents, environment variables, or .env files, and never runs a mutation command.
-
-If labels are missing or inconsistent, a local operator can register the actual paths with `host set-compose`. Repeat `--file` and `--env-file` in their original order. Use `--env-context-known` only after confirming the complete environment-file context (including whether there are no custom files). The override does not edit or verify remote files. Paths inferred from labels can be ambiguous (for example, comma-containing paths), and metadata does not capture all Compose invocation options, shell variables or profile settings. Verify actual invocation context before implementing any updates.
-
-### Credential protection
-
-The app encrypts saved passwords and private keys with authenticated AES-256-GCM. Credentials and a generated master key live in restricted files under `/data/ssh`, separate from SQLite. This protects the database itself from containing secrets, but **anyone with access to the full data volume or control of the DockBottom process can decrypt the credentials**. Treat the complete volume and any backups as sensitive; retain the master key with your backups and do not commit them to Git. No HTTP endpoint exposes these credentials. A web management interface will require authentication and further security review before deployment.
-
-## Local development
-
-Requirements: Go 1.26+, Node.js 24+, npm.
-
-Build the frontend:
+Go 1.26+, Node.js 24+, npm. From the repository root:
 
 ```bash
 cd web
 npm ci
 npm run build
 cd ..
-```
-
-Run the Go service from the repository root:
-
-```bash
-go run ./cmd/dockbottom
-```
-
-In a second terminal, for frontend hot reload:
-
-```bash
-cd web
-npm run dev
-```
-
-Vite proxies API requests to the Go service on 127.0.0.1:8080. The server defaults to local-only access and stores the development database in the ignored `data/` directory. Override `DOCKBOTTOM_ADDR`, `DOCKBOTTOM_DATA_DIR` or `DOCKBOTTOM_WEB_DIR` for development as needed.
-
-## Checks
-
-```bash
 go test ./...
 go vet ./...
-cd web
-npm ci
-npm run build
 ```
 
-The Docker build runs the Go tests and frontend typecheck/build. The SSH tests cover key/password authentication, fingerprint rejection, credential persistence and conflicting Compose paths. CI also exercises discovery against actual Compose-created containers on an isolated runner. Foundation CI builds and starts the Compose service, checks its API and frontend, verifies non-root runtime and restarts it with its data volume retained.
+Set PROXBOTTOM_ADMIN_PASSWORD for local development (or PROXBOTTOM_ADMIN_PASSWORD_FILE), then run:
 
-## Structure
+```bash
+go run ./cmd/proxbottom
+```
 
-- `cmd/dockbottom/`: application entry point and graceful shutdown.
-- `internal/database/`: SQLite initialization, migrations and readiness checks.
-- `internal/server/`: HTTP routes and static serving.
-- `internal/hosts/`: encrypted credentials, SSH transport, and read-only Compose discovery.
-- `web/`: Vite, React, TypeScript and Tailwind.
-- `assets/branding/`: canonical logo, favicon and visual identity.
-- `compose.yaml` and `Dockerfile`: single-container deployment.
+The server uses local-only access and ignored data/ by default. PROXBOTTOM_ADDR, PROXBOTTOM_DATA_DIR and PROXBOTTOM_WEB_DIR can override defaults. The CLI remains available via proxbottom host --help.
+
+The CI workflow exercises real Compose discovery and updates against an isolated Docker engine, builds the single-container deployment, checks startup and persistent volume behavior.
 
 ## Branding
 
-The peach logo, thin typography, charcoal and sunset colors celebrate lesbian pride. See [the branding reference](assets/branding/README.md).
+The peach logo, thin typography, charcoal and sunset colors celebrate lesbian pride. See [branding](assets/branding/README.md) for the approved PROX-07 artwork.
 
 ## License
 

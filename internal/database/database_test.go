@@ -8,7 +8,7 @@ import (
 
 func TestInitializeAndReopen(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "state", "dockbottom.db")
+	path := filepath.Join(t.TempDir(), "state", "proxbottom.db")
 	db, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestInitializeAndReopen(t *testing.T) {
 
 func TestRejectFutureSchema(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "dockbottom.db")
+	path := filepath.Join(t.TempDir(), "proxbottom.db")
 	db, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
@@ -54,12 +54,12 @@ func TestRejectFutureSchema(t *testing.T) {
 
 func TestMigrateV1PreservesData(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "dockbottom.db")
+	path := filepath.Join(t.TempDir(), "proxbottom.db")
 	db, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, `DROP TABLE compose_overrides; DROP TABLE hosts;
+	if _, err = db.ExecContext(ctx, `DROP TABLE schedules; DROP TABLE update_jobs; DROP TABLE compose_overrides; DROP TABLE hosts;
 	UPDATE app_meta SET value='1' WHERE key='schema_version';
 	INSERT INTO app_meta VALUES ('kept','yes');
 	PRAGMA user_version=1;`); err != nil {

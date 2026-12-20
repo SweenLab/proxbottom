@@ -1,4 +1,4 @@
-// Package database owns DockBottom's local SQLite state and schema migrations.
+// Package database owns ProxBottom's local SQLite state and schema migrations.
 package database
 
 import (
@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // Open creates or opens the database and applies the supported schema.
 // Future schema changes must be explicit, transactional migrations.
@@ -103,6 +103,37 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		}
 	}
 
+	if version <= 1 {
+		version = 2
+	}
+	if version == 2 {
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TABLE update_jobs (
+				id INTEGER PRIMARY KEY,
+				host_id TEXT NOT NULL REFERENCES hosts(id),
+				project TEXT NOT NULL,
+				config TEXT NOT NULL,
+				trigger TEXT NOT NULL CHECK(trigger IN ('manual','scheduled')),
+				status TEXT NOT NULL CHECK(status IN ('queued','running','success','failed','interrupted')),
+				message TEXT NOT NULL DEFAULT '',
+				created_at INTEGER NOT NULL,
+				started_at INTEGER,
+				finished_at INTEGER
+			);
+			CREATE UNIQUE INDEX one_active_stack_job ON update_jobs(host_id,project) WHERE status IN ('queued','running');
+			CREATE TABLE schedules (
+				host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+				project TEXT NOT NULL,
+				interval_hours INTEGER NOT NULL CHECK(interval_hours BETWEEN 1 AND 720),
+				next_at INTEGER NOT NULL,
+				PRIMARY KEY(host_id,project)
+			);
+			UPDATE app_meta SET value='3' WHERE key='schema_version';
+			PRAGMA user_version = 3;
+		`); err != nil {
+			return fmt.Errorf("migrate update jobs: %w", err)
+		}
+	}
 	return tx.Commit()
 }
 
@@ -114,7 +145,7 @@ func Ready(ctx context.Context, db *sql.DB) error {
 	).Scan(&v); err != nil {
 		return err
 	}
-	if v != "2" {
+	if v != "3" {
 		return fmt.Errorf("unexpected database schema marker")
 	}
 	return nil

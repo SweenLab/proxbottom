@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/SweenLab/dockbottom/internal/database"
-	"github.com/SweenLab/dockbottom/internal/hosts"
+	"github.com/SweenLab/proxbottom/internal/database"
+	"github.com/SweenLab/proxbottom/internal/hosts"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 )
 
-const hostUsage = `DockBottom host administration (local operator only):
+const hostUsage = `ProxBottom host administration (local operator only):
   host add --name NAME --address HOST --user USER --fingerprint SHA256:... [--port 22] [--auth key|password]
   host list
   host public-key --name NAME
@@ -40,7 +40,7 @@ func runHosts(ctx context.Context, dataDir string, args []string) error {
 	if !map[string]bool{"add": true, "list": true, "public-key": true, "discover": true, "set-compose": true}[args[0]] {
 		return errors.New("unknown host command; run 'host --help'")
 	}
-	db, err := database.Open(ctx, filepath.Join(dataDir, "dockbottom.db"))
+	db, err := database.Open(ctx, filepath.Join(dataDir, "proxbottom.db"))
 	if err != nil {
 		return err
 	}

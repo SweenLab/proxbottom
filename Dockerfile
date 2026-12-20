@@ -14,22 +14,22 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-RUN go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dockbottom ./cmd/dockbottom
+RUN go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/proxbottom ./cmd/proxbottom
 
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata \
-    && addgroup -S -g 10001 dockbottom \
-    && adduser -S -D -H -u 10001 -G dockbottom dockbottom \
+    && addgroup -S -g 10001 proxbottom \
+    && adduser -S -D -H -u 10001 -G proxbottom proxbottom \
     && mkdir -p /app /data \
-    && chown -R dockbottom:dockbottom /data
+    && chown -R proxbottom:proxbottom /data
 WORKDIR /app
-COPY --from=api /out/dockbottom /app/dockbottom
+COPY --from=api /out/proxbottom /app/proxbottom
 COPY --from=web /src/web/dist/ /app/web/
 USER 10001:10001
-ENV DOCKBOTTOM_ADDR=0.0.0.0:8080 \
-    DOCKBOTTOM_DATA_DIR=/data \
-    DOCKBOTTOM_WEB_DIR=/app/web
+ENV PROXBOTTOM_ADDR=0.0.0.0:8080 \
+    PROXBOTTOM_DATA_DIR=/data \
+    PROXBOTTOM_WEB_DIR=/app/web
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1
-ENTRYPOINT ["/app/dockbottom"]
+ENTRYPOINT ["/app/proxbottom"]
