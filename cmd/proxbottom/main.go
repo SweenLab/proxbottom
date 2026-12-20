@@ -64,8 +64,12 @@ func run() error {
 		}
 		password = strings.TrimRight(string(b), "\r\n")
 	}
-	if len(password) < 12 {
-		slog.Warn("Management disabled: configure an admin password of at least 12 characters")
+	allowShort := os.Getenv("PROXBOTTOM_ALLOW_SHORT_PASSWORD") == "true"
+	if allowShort {
+		slog.Warn("Short admin passwords enabled for testing only; disable before production use")
+	}
+	if minimum := server.MinAdminPasswordLength(allowShort); len(password) < minimum {
+		slog.Warn("Management disabled: admin password is too short", "minimum_characters", minimum)
 	}
 	m := manager.Manager{Store: hosts.Store{DB: db, DataDir: dataDir}}
 	if err := m.Recover(ctx); err != nil {
@@ -80,7 +84,7 @@ func run() error {
 	defer func() { workerCancel(); <-done }()
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(db, webDir, m, password),
+		Handler:           server.New(db, webDir, m, password, allowShort),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      65 * time.Second,

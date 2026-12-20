@@ -20,7 +20,7 @@ type healthResponse struct {
 }
 
 // New registers public health/static routes and authenticated management routes.
-func New(db *sql.DB, webDir string, m manager.Manager, password string) http.Handler {
+func New(db *sql.DB, webDir string, m manager.Manager, password string, allowShort bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -32,7 +32,7 @@ func New(db *sql.DB, webDir string, m manager.Manager, password string) http.Han
 		}
 		writeJSON(w, http.StatusOK, healthResponse{"ready", "ready"})
 	})
-	registerManagement(mux, m, password)
+	registerManagement(mux, m, password, allowShort)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})

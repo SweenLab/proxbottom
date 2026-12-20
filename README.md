@@ -37,6 +37,7 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}
+      PROXBOTTOM_ALLOW_SHORT_PASSWORD: ${PROXBOTTOM_ALLOW_SHORT_PASSWORD:-false}
     volumes:
       - proxbottom-data:/data
     read_only: true
@@ -56,11 +57,14 @@ In the same directory, create a file named `.env`:
 ```dotenv
 # Set a unique admin password (minimum 12 characters).
 PROXBOTTOM_ADMIN_PASSWORD=
+PROXBOTTOM_ALLOW_SHORT_PASSWORD=false
 PROXBOTTOM_PORT=8080
 TZ=America/New_York
 ```
 
 Fill in your password privately. Use single quotes around the password if it contains a dollar sign. Restrict file permissions and start the service:
+
+For isolated testing only, set `PROXBOTTOM_ALLOW_SHORT_PASSWORD=true` in `.env` to allow a six-character minimum. Keep the default `false` for normal use. To generate a strong random password instead, run `openssl rand -hex 16` locally and copy the result into `.env` (never share it or commit the file).
 
 ```bash
 chmod 600 .env

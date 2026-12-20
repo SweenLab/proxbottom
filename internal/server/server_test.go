@@ -28,7 +28,7 @@ func TestFoundationRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := New(db, web, manager.Manager{Store: hosts.Store{DB: db, DataDir: tmp}}, "fixture-admin-password")
+	handler := New(db, web, manager.Manager{Store: hosts.Store{DB: db, DataDir: tmp}}, "fixture-admin-password", false)
 	cases := []struct {
 		method, path string
 		code         int
@@ -59,5 +59,32 @@ func TestFoundationRoutes(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"database":"unavailable"`) {
 		t.Fatalf("expected degraded health, got %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestAdminPasswordMinimum(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		password   string
+		allowShort bool
+		status     int
+		message    string
+	}{
+		{"default rejects six", "abc123", false, http.StatusServiceUnavailable, "minimum 12 characters"},
+		{"default allows twelve", "abc123def456", false, http.StatusOK, `"token"`},
+		{"test rejects five", "abc12", true, http.StatusServiceUnavailable, "minimum 6 characters"},
+		{"test allows six", "abc123", true, http.StatusOK, `"token"`},
+		{"test rejects blank", "", true, http.StatusServiceUnavailable, "minimum 6 characters"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := newAuth(test.password, test.allowShort)
+			r := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"`+test.password+`"}`))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			a.login(w, r)
+			if w.Code != test.status || !strings.Contains(w.Body.String(), test.message) {
+				t.Fatalf("got %d %q", w.Code, w.Body.String())
+			}
+		})
 	}
 }

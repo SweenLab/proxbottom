@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/SweenLab/proxbottom/internal/hosts"
 	"github.com/SweenLab/proxbottom/internal/manager"
 	"golang.org/x/crypto/ssh"
@@ -20,14 +21,25 @@ import (
 type authState struct {
 	mu           sync.Mutex
 	configured   bool
+	minimum      int
 	hash         [32]byte
 	tokens       map[[32]byte]time.Time
 	failures     int
 	blockedUntil time.Time
 }
 
-func newAuth(password string) *authState {
-	return &authState{configured: len(password) >= 12, hash: sha256.Sum256([]byte(password)), tokens: map[[32]byte]time.Time{}}
+// MinAdminPasswordLength preserves the production default unless the operator
+// explicitly enables short passwords for isolated testing.
+func MinAdminPasswordLength(allowShort bool) int {
+	if allowShort {
+		return 6
+	}
+	return 12
+}
+
+func newAuth(password string, allowShort bool) *authState {
+	minimum := MinAdminPasswordLength(allowShort)
+	return &authState{configured: len(password) >= minimum, minimum: minimum, hash: sha256.Sum256([]byte(password)), tokens: map[[32]byte]time.Time{}}
 }
 func fail(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
@@ -56,7 +68,7 @@ func tokenHash(r *http.Request) [32]byte {
 }
 func (a *authState) login(w http.ResponseWriter, r *http.Request) {
 	if !a.configured {
-		fail(w, 503, "Set PROXBOTTOM_ADMIN_PASSWORD (minimum 12 characters) and restart ProxBottom.")
+		fail(w, 503, fmt.Sprintf("Set PROXBOTTOM_ADMIN_PASSWORD (minimum %d characters) and restart ProxBottom.", a.minimum))
 		return
 	}
 	var input struct {
@@ -122,8 +134,8 @@ func (a *authState) require(handler http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func registerManagement(mux *http.ServeMux, m manager.Manager, password string) {
-	a := newAuth(password)
+func registerManagement(mux *http.ServeMux, m manager.Manager, password string, allowShort bool) {
+	a := newAuth(password, allowShort)
 	register := func(pattern string, handler http.HandlerFunc) { mux.HandleFunc(pattern, a.require(handler)) }
 	registerPVE(register, m.Store)
 	mux.HandleFunc("POST /api/login", a.login)
