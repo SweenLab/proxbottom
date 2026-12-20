@@ -37,7 +37,7 @@ Choose a unique admin password of at least 12 characters. Set the timezone as ne
 docker compose up --build -d
 ```
 
-The default published address is http://127.0.0.1:8080. Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. There is no published prebuilt image yet.
+The default published address is http://127.0.0.1:8080. Use a private HTTPS reverse proxy or Tailscale Serve for remote browser access. Do not expose the management service publicly. The CI pipeline publishes a development image at `ghcr.io/sweenlab/proxbottom:preview` after the isolated smoke test passes. Once the package is publicly readable, use [compose.preview.yaml](compose.preview.yaml) as your docker-compose.yml to run the prebuilt image. The preview tag tracks main; it is not a stable release.
 
 ## First use
 

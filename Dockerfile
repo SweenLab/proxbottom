@@ -17,6 +17,9 @@ COPY internal/ ./internal/
 RUN go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/proxbottom ./cmd/proxbottom
 
 FROM alpine:3.23
+LABEL org.opencontainers.image.source="https://github.com/SweenLab/proxbottom" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.title="ProxBottom"
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 10001 proxbottom \
     && adduser -S -D -H -u 10001 -G proxbottom proxbottom \
