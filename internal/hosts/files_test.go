@@ -80,6 +80,9 @@ func TestStackFilesSSH(t *testing.T) {
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
+			if exit.ExitCode() != 40 && exit.ExitCode() != 41 && exit.ExitCode() != 42 {
+				t.Logf("fixture command failed: %s", exit.Stderr)
+			}
 			return out, uint32(exit.ExitCode())
 		}
 		return nil, 99
@@ -91,7 +94,7 @@ func TestStackFilesSSH(t *testing.T) {
 	if err != nil || r.Content != original || r.Revision != revision(original) {
 		t.Fatalf("read: %v", err)
 	}
-	replacement := original + "# literal: $(touch SHOULD_NOT_EXIST) ' \n"
+	replacement := original + "# literal: $(touch " + filepath.Join(dir, "SHOULD_NOT_EXIST") + ") ' \n"
 	saved, err := SaveStackFile(ctx, h, auth, c, f, r.Revision, replacement)
 	if err != nil {
 		t.Fatal(err)

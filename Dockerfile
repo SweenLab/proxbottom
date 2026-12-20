@@ -9,6 +9,8 @@ COPY assets/branding/ /src/assets/branding/
 RUN npm run build
 
 FROM golang:1.26-alpine AS api
+# File-editor integration tests emulate a GNU/Linux SSH target.
+RUN apk add --no-cache coreutils
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
