@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #19151d;
+  --color-peach: #ff9a56;
+  --color-pride-pink: #d162a4;
+  --color-pride-orange: #d52d00;
+  --color-pride-magenta: #a30262;
+  --color-foreground: #f9f0ef;
+  --color-muted: #b9aeb8;
+  --color-line: #493b47;
+  --font-sans: "Avenir Next", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  font-weight: 400;
+}
+
+body { margin: 0; }
+.status-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; flex: none; }
+.status-dot.ready { background: #75cba3; }
+.status-dot.checking { background: var(--color-muted); }
+.status-dot.error { background: var(--color-peach); }
+.retry { border: 1px solid var(--color-line); color: var(--color-foreground); cursor: pointer; }
+.retry:hover:not(:disabled) { border-color: var(--color-peach); color: var(--color-peach); }
+.retry:focus-visible { outline: 2px solid var(--color-peach); outline-offset: 3px; }
+.retry:disabled { cursor: wait; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}

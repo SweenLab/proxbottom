@@ -6,3 +6,15 @@
 *.pem
 id_rsa*
 id_ed25519*
+
+# Local builds and runtime state
+web/node_modules/
+web/dist/
+data/
+bin/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

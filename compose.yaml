@@ -1,0 +1,23 @@
+name: dockbottom
+
+services:
+  dockbottom:
+    build: .
+    container_name: dockbottom
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DOCKBOTTOM_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      - dockbottom-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  dockbottom-data:

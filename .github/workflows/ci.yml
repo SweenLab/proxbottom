@@ -1,0 +1,38 @@
+name: Foundation CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the single service
+        run: docker compose up --build -d --wait --wait-timeout 120
+      - name: Verify API, static UI and database persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status":"ready","database":"ready"}'
+          curl --fail --silent --show-error http://127.0.0.1:8080/ | grep -F '<title>DockBottom</title>'
+          docker compose exec -T dockbottom test -f /data/dockbottom.db
+          docker compose exec -T dockbottom sh -c 'test "$(id -u)" = 10001'
+          docker compose exec -T dockbottom sh -c 'printf "persistent" > /data/.ci-volume-check'
+          docker compose down
+          docker compose up -d --wait --wait-timeout 120
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["database"] == "ready"'
+          docker compose exec -T dockbottom test -f /data/dockbottom.db
+          docker compose exec -T dockbottom sh -c 'test "$(cat /data/.ci-volume-check)" = persistent'
+      - name: Show diagnostics if a check fails
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove ephemeral CI containers and volume
+        if: always()
+        run: docker compose down -v

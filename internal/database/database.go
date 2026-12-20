@@ -1,0 +1,98 @@
+// Package database owns DockBottom's local SQLite state and schema migrations.
+package database
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+const schemaVersion = 1
+
+// Open creates or opens the database and applies the supported schema.
+// Future schema changes must be explicit, transactional migrations.
+func Open(ctx context.Context, path string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open database file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("close database file: %w", err)
+	}
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite: %w", err)
+	}
+	// Keep connection-local PRAGMAs on a single connection and serialize writes.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	if err := initialize(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func initialize(ctx context.Context, db *sql.DB) error {
+	for _, statement := range []string{
+		"PRAGMA busy_timeout = 5000",
+		"PRAGMA foreign_keys = ON",
+		"PRAGMA journal_mode = WAL",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("configure SQLite: %w", err)
+		}
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin schema migration: %w", err)
+	}
+	defer tx.Rollback()
+
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	switch version {
+	case 0:
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TABLE app_meta (
+				key TEXT PRIMARY KEY NOT NULL,
+				value TEXT NOT NULL
+			);
+			INSERT INTO app_meta(key, value) VALUES ('schema_version', '1');
+			PRAGMA user_version = 1;
+		`); err != nil {
+			return fmt.Errorf("initialize schema: %w", err)
+		}
+	case schemaVersion:
+		// Already initialized. Reopening must not overwrite existing data.
+	default:
+		return fmt.Errorf("unsupported database schema version %d (expected at most %d)", version, schemaVersion)
+	}
+
+	return tx.Commit()
+}
+
+// Ready checks that SQLite is reachable and has the expected initialized schema.
+func Ready(ctx context.Context, db *sql.DB) error {
+	var v string
+	if err := db.QueryRowContext(ctx,
+		"SELECT value FROM app_meta WHERE key = 'schema_version'",
+	).Scan(&v); err != nil {
+		return err
+	}
+	if v != "1" {
+		return fmt.Errorf("unexpected database schema marker")
+	}
+	return nil
+}

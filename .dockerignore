@@ -1,0 +1,14 @@
+.git
+.github
+**/node_modules
+**/dist
+**/.DS_Store
+/data
+/bin
+/tmp
+.env
+.env.*
+**/*.key
+**/*.pem
+**/id_rsa*
+**/id_ed25519*
