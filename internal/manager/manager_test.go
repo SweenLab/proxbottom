@@ -128,4 +128,36 @@ func TestScheduleAndQueue(t *testing.T) {
 	if err != nil || len(schedules) != 0 {
 		t.Fatalf("schedule not disabled: %+v %v", schedules, err)
 	}
+	if _, err = db.Exec("UPDATE update_jobs SET status='success' WHERE status='queued'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.QueueOperation(ctx, h, "demo", hosts.Operation{Action: "restart"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.QueueOperation(ctx, h, "", hosts.Operation{Action: "os-update"}); err == nil {
+		t.Fatal("overlapping maintenance accepted")
+	}
+	if _, err = db.Exec("UPDATE update_jobs SET status='success' WHERE status='queued'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.SetSchedule(ctx, h, "demo", &rule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.QueueOperation(ctx, h, "demo", hosts.Operation{Action: "down"}); err == nil {
+		t.Fatal("scheduled project allowed to stop")
+	}
+	if _, err = m.QueueOperation(ctx, h, "", hosts.Operation{Action: "os-update"}); err == nil {
+		t.Fatal("scheduled host allowed maintenance")
+	}
+	if err = m.SetSchedule(ctx, h, "demo", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.QueueOperation(ctx, h, "", hosts.Operation{Action: "os-update"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err = m.Jobs(ctx)
+	if err != nil || jobs[0].Project != hosts.MaintenanceProject {
+		t.Fatalf("maintenance not queued %+v %v", jobs, err)
+	}
+
 }

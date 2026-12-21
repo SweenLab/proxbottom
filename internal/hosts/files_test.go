@@ -148,3 +148,60 @@ func TestStackFilesSSH(t *testing.T) {
 		t.Fatal("unexpected command execution")
 	}
 }
+
+func TestCreateProjectSSH(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("production file commands target Linux hosts")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "new-stack")
+	key := randomSigner(t)
+	h, _, _ := sshStreamFixture(t, randomSigner(t), key.PublicKey(), nil, func(cmd string, stdin io.Reader) ([]byte, uint32) {
+		if !strings.HasPrefix(cmd, "dir='"+dir+"'") && !strings.HasPrefix(cmd, "f='"+dir+"/") {
+			return nil, 99
+		}
+		p := exec.Command("sh", "-c", cmd)
+		p.Stdin = stdin
+		out, e := p.Output()
+		if e == nil {
+			return out, 0
+		}
+		var exit *exec.ExitError
+		if errors.As(e, &exit) {
+			return out, uint32(exit.ExitCode())
+		}
+		return nil, 99
+	})
+	ctx := context.Background()
+	auth := ssh.PublicKeys(key)
+	compose := "services:\n  demo:\n    image: alpine:3\n"
+	c, e := CreateProject(ctx, h, auth, "demo", dir, compose, "TEST=1\n", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !c.Valid() || !c.EnvContextKnown {
+		t.Fatalf("unexpected context %+v", c)
+	}
+	for _, f := range []string{"compose.yaml", ".env"} {
+		info, e := os.Stat(filepath.Join(dir, f))
+		if e != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("file %s not private: %v", f, e)
+		}
+	}
+	if e := CreateStackFile(ctx, h, auth, c, "settings.yml", "hello: world"); e != nil {
+		t.Fatal(e)
+	}
+	if e := CreateStackFile(ctx, h, auth, c, "settings.yml", "overwritten"); !errors.Is(e, ErrFileConflict) {
+		t.Fatalf("overwrite accepted: %v", e)
+	}
+	if _, e := CreateProject(ctx, h, auth, "demo", dir, "overwrite", "", false); e == nil {
+		t.Fatal("existing directory accepted")
+	}
+	content, _ := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+	if string(content) != compose {
+		t.Fatal("original changed")
+	}
+}
