@@ -135,10 +135,13 @@ type CreateLXC struct {
 	Start        bool   `json:"start"`
 	OnBoot       bool   `json:"onboot"`
 	GrantPower   bool   `json:"grant_power"`
+	// TUN is derived from the approved tool selection, never arbitrary device input.
+	TUN bool `json:"-"`
 }
 type TaskResult struct {
 	UPID    string `json:"upid"`
 	Warning string `json:"warning,omitempty"`
+	SetupID string `json:"setup_id,omitempty"`
 }
 
 func yes(b bool) string {
@@ -179,12 +182,15 @@ func (in CreateLXC) params() (url.Values, error) {
 		network += ",mtu=" + strconv.Itoa(in.MTU)
 	}
 	p := url.Values{"vmid": {strconv.Itoa(in.VMID)}, "hostname": {in.Hostname}, "ostemplate": {in.Template}, "rootfs": {in.Storage + ":" + strconv.Itoa(in.Disk)}, "cores": {strconv.Itoa(in.Cores)}, "memory": {strconv.Itoa(in.Memory)}, "swap": {strconv.Itoa(in.Swap)}, "net0": {network}, "unprivileged": {yes(in.Unprivileged)}, "start": {yes(in.Start)}, "onboot": {yes(in.OnBoot)}}
-	if in.Nesting {
+	if in.Nesting || in.TUN {
 		features := "nesting=1"
 		if in.Unprivileged {
 			features += ",keyctl=1"
 		}
 		p.Set("features", features)
+	}
+	if in.TUN {
+		p.Set("dev0", "/dev/net/tun")
 	}
 	if in.RootPassword != "" {
 		p.Set("password", in.RootPassword)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,9 +14,11 @@ import (
 const MaintenanceProject = "@host"
 
 type Operation struct {
-	Action   string   `json:"action"`
-	Packages []string `json:"packages,omitempty"`
-	Docker   bool     `json:"docker,omitempty"`
+	Action             string   `json:"action"`
+	Packages           []string `json:"packages,omitempty"`
+	Docker             bool     `json:"docker,omitempty"`
+	TailscaleSSH       *bool    `json:"tailscale_ssh,omitempty"`
+	TailscaleAcceptDNS *bool    `json:"tailscale_accept_dns,omitempty"`
 }
 
 var packageChoices = map[string]string{"curl": "curl", "wget": "wget", "git": "git", "nano": "nano", "jq": "jq", "unzip": "unzip", "ping": "iputils-ping", "ssh": "openssh-server", "sudo": "sudo", "python": "python3 python3-pip python3-venv", "tailscale": "tailscale"}
@@ -23,7 +26,7 @@ var packageChoices = map[string]string{"curl": "curl", "wget": "wget", "git": "g
 func (o Operation) Validate() error {
 	switch o.Action {
 	case "up", "down", "start", "stop", "restart", "os-update":
-		if len(o.Packages) != 0 || o.Docker {
+		if len(o.Packages) != 0 || o.Docker || o.TailscaleSSH != nil || o.TailscaleAcceptDNS != nil {
 			return errors.New("unexpected package settings")
 		}
 	case "install-tools":
@@ -36,6 +39,9 @@ func (o Operation) Validate() error {
 				return errors.New("unsupported or duplicate tool")
 			}
 			seen[p] = true
+		}
+		if (o.TailscaleSSH != nil || o.TailscaleAcceptDNS != nil) && (!seen["tailscale"] || o.TailscaleSSH == nil || o.TailscaleAcceptDNS == nil) {
+			return errors.New("select Tailscale and provide both Tailscale preferences")
 		}
 	default:
 		return errors.New("unsupported operation")
@@ -135,6 +141,12 @@ tailscale version
 			if err := run("Installing Tailscale", "Install Tailscale from its signed apt repository", guard+setup); err != nil {
 				return err
 			}
+			if o.TailscaleSSH != nil {
+				flags := "--ssh=" + strconv.FormatBool(*o.TailscaleSSH) + " --accept-dns=" + strconv.FormatBool(*o.TailscaleAcceptDNS)
+				if err := run("Configuring Tailscale preferences", "tailscale set "+flags, guard+"test -c /dev/net/tun\n tailscale set "+flags); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if o.Docker {
@@ -164,4 +176,36 @@ docker compose version
 		}
 	}
 	return nil
+}
+
+// RemoveBootstrapKey removes only this setup's generated public key after the
+// last SSH operation. User-provided authorized keys are left intact.
+func RemoveBootstrapKey(ctx context.Context, h Host, auth ssh.AuthMethod, key ssh.PublicKey) error {
+	if key == nil || key.Type() != ssh.KeyAlgoED25519 {
+		return errors.New("invalid temporary key")
+	}
+	// Match the generated key's encoded blob, even if an SSH tool rewrote its comment.
+	blob := strings.Fields(string(ssh.MarshalAuthorizedKey(key)))[1]
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	client, cleanup, err := connect(ctx, h, auth)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	session, err := client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	return session.Run(`set -eu
+[ "$(id -u)" = 0 ]
+file=/root/.ssh/authorized_keys
+[ -f "$file" ] && [ ! -L "$file" ]
+tmp=$(mktemp /root/.ssh/.proxbottom-keys.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+awk -v blob='` + blob + `' '{ for (i=1;i<NF;i++) if ($i=="ssh-ed25519" && $(i+1)==blob) next; print }' "$file" > "$tmp"
+chmod --reference="$file" "$tmp"
+chown --reference="$file" "$tmp"
+mv -f "$tmp" "$file"`)
 }

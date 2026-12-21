@@ -110,3 +110,19 @@ func TestLifecycleAPI(t *testing.T) {
 		t.Fatal("multi-LXC job accepted")
 	}
 }
+
+func TestTUNPassthroughAtCreation(t *testing.T) {
+	in := CreateLXC{VMID: 123, Hostname: "demo", Template: "local:vztmpl/debian.tar.zst", Storage: "local-lvm", Disk: 8, Cores: 2, Memory: 512, Bridge: "vmbr0", IP: "dhcp", RootPassword: "fixture", Unprivileged: true, Start: true}
+	p, e := in.params()
+	if e != nil || p.Has("dev0") {
+		t.Fatalf("unexpected device without Tailscale: %v %v", p, e)
+	}
+	in.TUN = true
+	p, e = in.params()
+	if e != nil || p.Get("dev0") != "/dev/net/tun" || p.Get("features") != "nesting=1,keyctl=1" {
+		t.Fatalf("TUN: %v %v", p, e)
+	}
+	if p.Has("force") {
+		t.Fatal("force used")
+	}
+}

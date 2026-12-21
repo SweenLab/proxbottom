@@ -1,8 +1,10 @@
-import {useState,type FormEvent} from 'react'
+import {useEffect,useState,type FormEvent} from 'react'
 import {Modal} from './Dialogs'
+import {emptyTools,toolOperation,ToolChoices,type ToolSelection} from './Operations'
 import {message,weekdays,type Api} from './api'
 type Credentials={username:string;password:string}
-type Result={upid:string;warning?:string}
+type Result={upid:string;warning?:string;setup_id?:string;setup_status?:string}
+type SetupView={status:string;stage?:string;error?:string;warning?:string;addresses:{address:string;interface:string}[]}
 type Options={vmid:number;root_storage:string[];templates:{volid:string}[];bridges:string[]}
 type BackupOptions={storage:string[];jobs:{id:string;storage:string;mode:string;schedule:string;enabled:number}[]}
 function Auth({auth,setAuth,busy}:{auth:Credentials;setAuth:(v:Credentials)=>void;busy:boolean}){
@@ -11,20 +13,55 @@ function Auth({auth,setAuth,busy}:{auth:Credentials;setAuth:(v:Credentials)=>voi
 export function CreateLXCDialog({api,base,node,automatic,close,submitted}:{api:Api;base:string;node:string;automatic:boolean;close:()=>void;submitted:(r:Result)=>void}){
  const [auth,setAuth]=useState<Credentials>({username:'',password:''}),[options,setOptions]=useState<Options|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [vmid,setID]=useState(100),[hostname,setHostname]=useState(''),[template,setTemplate]=useState(''),[storage,setStorage]=useState(''),[disk,setDisk]=useState(8),[cores,setCores]=useState(2),[memory,setMemory]=useState(2048),[swap,setSwap]=useState(512),[bridge,setBridge]=useState(''),[ip,setIP]=useState('dhcp'),[gateway,setGateway]=useState(''),[mtu,setMTU]=useState(0),[rootPassword,setRootPassword]=useState(''),[key,setKey]=useState(''),[unprivileged,setUnprivileged]=useState(true),[nesting,setNesting]=useState(true),[start,setStart]=useState(true),[onboot,setOnboot]=useState(true),[grant,setGrant]=useState(automatic)
+ const [tools,setTools]=useState<ToolSelection>(emptyTools)
+ const [setup,setSetup]=useState<Result|null>(null),[setupView,setSetupView]=useState<SetupView|null>(null),[address,setAddress]=useState(''),[pin,setPin]=useState(''),[verified,setVerified]=useState(false),[pollError,setPollError]=useState('')
+ const selectedTools=tools.docker||tools.packages.length>0
+ const needsNesting=tools.docker||tools.packages.includes('tailscale')
+ const setupPath=setup?.setup_id?base+'/setup/'+encodeURIComponent(setup.setup_id):''
+ useEffect(()=>{
+  if(!setupPath)return
+  const a=new AbortController()
+  const refresh=async()=>{try{const v=await api<SetupView>(setupPath,'GET',undefined,a.signal);if(a.signal.aborted)return;setPollError('');setSetupView(v);setAddress(old=>v.addresses.some(x=>x.address===old)?old:(v.addresses.find(x=>x.interface==='eth0'&&!x.address.includes(':'))?.address||v.addresses[0]?.address||''));}catch(e){if(!a.signal.aborted)setPollError(message(e))}}
+  void refresh();const timer=window.setInterval(()=>void refresh(),3000)
+  return()=>{a.abort();window.clearInterval(timer)}
+ },[api,setupPath])
+ useEffect(()=>{setPin('');setVerified(false)},[address])
+ const observe=async()=>{setBusy(true);setError('');setPin('');setVerified(false);try{const r=await api<{fingerprint:string}>('/api/hosts/probe','POST',{address,port:22});setPin(r.fingerprint)}catch(e){setError(message(e))}finally{setBusy(false)}}
+ const install=async()=>{setBusy(true);setError('');try{await api(setupPath,'POST',{address,fingerprint:pin,verified});setSetupView(v=>v?{...v,status:'installing',stage:'Connecting to guest'}:v)}catch(e){setError(message(e))}finally{setBusy(false)}}
+ const changeTools=(v:ToolSelection)=>{setTools(v);if(v.docker||v.packages.length)setStart(true);if(v.docker||v.packages.includes('tailscale'))setNesting(true)}
+ const finish=async()=>{if(!setup)return;let v=setupView;if(v?.status==='waiting'){setBusy(true);try{v=await api<SetupView>(setupPath,'DELETE')}catch(e){setError(message(e));setBusy(false);return}}submitted({...setup,setup_status:pollError?'unavailable':v?.status||'waiting',warning:[setup.warning,v?.error,v?.warning,pollError?'Setup status unavailable. Check the guest before retrying.':undefined].filter(Boolean).join(' ')})}
  const load=async()=>{setBusy(true);setError('');try{const o=await api<Options>(base+'/create-options','POST',auth);setOptions(o);setID(o.vmid);setTemplate(o.templates[0]?.volid||'');setStorage(o.root_storage[0]||'');setBridge(o.bridges[0]||'')}catch(e){setError(message(e))}finally{setBusy(false)}}
- const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{const r=await api<Result>(base+'/lxc','POST',{...auth,vmid,hostname,template,storage,disk,cores,memory,swap,bridge,ip,gateway,mtu,root_password:rootPassword,public_key:key,unprivileged,nesting,start,onboot,grant_power:grant,confirmed:true});setAuth({username:'',password:''});setRootPassword('');submitted(r)}catch(e){setError(message(e));setBusy(false)}}
+ const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{const r=await api<Result>(base+'/lxc','POST',{...auth,vmid,hostname,template,storage,disk,cores,memory,swap,bridge,ip,gateway,mtu,root_password:rootPassword,public_key:key,unprivileged,nesting,start,onboot,grant_power:grant,...(selectedTools?{tools:toolOperation(tools)}:{}),confirmed:true});setAuth({username:'',password:''});setRootPassword('');if(r.setup_id){setSetup(r);setBusy(false)}else submitted(r)}catch(e){setError(message(e));setBusy(false)}}
+ if(setup){
+  const state=setupView?.status||'creating',running=state==='creating'||state==='installing'
+  const tail=tools.packages.includes('tailscale')
+  return <Modal title={'Set up '+hostname} close={()=>{if(!busy&&!running)void finish()}} wide><div className="form lifecycle-form">
+  <p role="status"><strong>{setupView?.stage||'Creating LXC…'}</strong></p>
+  {state==='waiting'&&<><p>The LXC has been created. Verify its SSH identity once; ProxBottom will install the selected tools using a temporary key without asking for another password.</p>
+  <label>Guest IP<select value={address} onChange={e=>setAddress(e.target.value)} disabled={busy}><option value="">Waiting for guest network…</option>{setupView?.addresses.map(a=><option key={a.address} value={a.address}>{a.address} ({a.interface})</option>)}</select></label>
+  <div className="inline-field"><button className="secondary" onClick={()=>void observe()} disabled={busy||!address}>Observe SSH fingerprint</button></div>
+  {pin&&<><code className="path-list">{pin}</code><label className="check"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)} disabled={busy}/>I independently verified the new guest's SSH fingerprint.</label></>}
+  <p className="muted small">Requires a Debian/Ubuntu template with OpenSSH already running and root key access. Your own login is preserved.</p></>}
+  {state==='complete'&&<><p className="success">Selected tools installed.</p>{tail&&<><p>Tailscale is installed with your selected preferences. Sign in to your own tailnet when ready:</p><code className="path-list">{'tailscale up --ssh='+tools.tailscaleSSH+' --accept-dns='+tools.tailscaleDNS}</code></>}</>}
+  {setupView?.error&&<p className="error" role="alert">{setupView.error}</p>}
+  {setupView?.warning&&<p className="warning">{setupView.warning}</p>}
+  {error&&<p className="error" role="alert">{error}</p>}{pollError&&<p className="warning" role="alert">Unable to refresh setup status: {pollError}. Check the guest before retrying.</p>}
+  <footer>{state==='waiting'?<><button className="secondary" disabled={busy} onClick={()=>void finish()}>Finish without installing</button><button className="primary" disabled={busy||!verified||!pin||!address} onClick={()=>void install()}>Install selected tools</button></>:<button className="primary" disabled={busy||(running&&!pollError)} onClick={()=>void finish()}>{running&&!pollError?'Working…':'Finish'}</button>}</footer>
+  </div></Modal>
+ }
  return <Modal title={'Create LXC · '+node} close={()=>{if(!busy)close()}} wide><form className="form lifecycle-form" onSubmit={submit}>
  <Auth auth={auth} setAuth={v=>{setAuth(v);setOptions(null)}} busy={busy}/>
  <button type="button" className="secondary" disabled={busy} onClick={load}>{busy&&!options?'Loading…':options?'Reload node options':'Load node options'}</button>
  {options&&<><div className="field-pair"><label>VMID<input type="number" min={100} max={999999999} required value={vmid} onChange={e=>setID(+e.target.value)}/></label><label>Hostname<input required pattern="[a-zA-Z0-9][a-zA-Z0-9-]*" value={hostname} onChange={e=>setHostname(e.target.value)}/></label></div>
- <label>OS template<select required value={template} onChange={e=>setTemplate(e.target.value)}><option value="">Choose downloaded template</option>{options.templates.map(t=><option key={t.volid}>{t.volid}</option>)}</select></label>{!options.templates.length&&<p className="warning">No downloaded templates found. Download a template in Proxmox, then reload.</p>}
+ <label>OS template<select required value={template} onChange={e=>setTemplate(e.target.value)}><option value="">Choose downloaded template</option>{options.templates.map(t=><option key={t.volid}>{t.volid}</option>)}</select></label>{!options.templates.length&&<p className="warning">No templates are visible. Try a temporary Proxmox login with storage access and reload first. If none are downloaded, download one in Proxmox.</p>}
  <div className="field-pair"><label>Root filesystem storage<select required value={storage} onChange={e=>setStorage(e.target.value)}><option value="">Choose storage</option>{options.root_storage.map(s=><option key={s}>{s}</option>)}</select></label><label>Disk (GiB)<input type="number" min={1} required value={disk} onChange={e=>setDisk(+e.target.value)}/></label></div>
  <div className="field-pair"><label>CPU cores<input type="number" min={1} max={256} required value={cores} onChange={e=>setCores(+e.target.value)}/></label><label>RAM (MiB)<input type="number" min={128} required value={memory} onChange={e=>setMemory(+e.target.value)}/></label><label>Swap (MiB)<input type="number" min={0} required value={swap} onChange={e=>setSwap(+e.target.value)}/></label></div>
  <div className="field-pair"><label>Network bridge<select required value={bridge} onChange={e=>setBridge(e.target.value)}><option value="">Choose bridge</option>{options.bridges.map(b=><option key={b}>{b}</option>)}</select></label><label>IPv4 address<input required placeholder="dhcp or 192.168.1.30/24" value={ip} onChange={e=>{setIP(e.target.value);if(e.target.value==='dhcp')setGateway('')}}/></label></div>
  <div className="field-pair"><label>Gateway<input disabled={ip==='dhcp'} value={gateway} onChange={e=>setGateway(e.target.value)}/></label><label>MTU (0 = default)<input type="number" min={0} max={65520} value={mtu} onChange={e=>setMTU(+e.target.value)}/></label></div>
  <label>New LXC root password<input type="password" autoComplete="new-password" value={rootPassword} onChange={e=>setRootPassword(e.target.value)}/></label><label>SSH public key (optional)<textarea rows={3} value={key} onChange={e=>setKey(e.target.value)}/></label>
- <label className="check"><input type="checkbox" checked={unprivileged} onChange={e=>setUnprivileged(e.target.checked)}/>Unprivileged LXC (recommended)</label><label className="check"><input type="checkbox" checked={nesting} onChange={e=>setNesting(e.target.checked)}/>Enable nesting for Docker</label><label className="check"><input type="checkbox" checked={start} onChange={e=>setStart(e.target.checked)}/>Start after creation</label><label className="check"><input type="checkbox" checked={onboot} onChange={e=>setOnboot(e.target.checked)}/>Start at host boot</label>{automatic&&<label className="check"><input type="checkbox" checked={grant} onChange={e=>setGrant(e.target.checked)}/>Grant the saved ProxBottom service account power access to this new LXC</label>}
- <p className="muted small">After creation, connect to the guest over SSH in Docker to install tools and create Compose stacks. The template must have SSH enabled and allow your chosen login. Proxmox API creation does not overwrite an existing guest.</p></>}
+ <label className="check"><input type="checkbox" checked={unprivileged} onChange={e=>setUnprivileged(e.target.checked)}/>Unprivileged LXC (recommended)</label><label className="check"><input type="checkbox" checked={nesting} disabled={needsNesting} onChange={e=>setNesting(e.target.checked)}/>Enable nesting for Docker</label><label className="check"><input type="checkbox" checked={start} disabled={selectedTools} onChange={e=>setStart(e.target.checked)}/>Start after creation</label><label className="check"><input type="checkbox" checked={onboot} onChange={e=>setOnboot(e.target.checked)}/>Start at host boot</label>{automatic&&<label className="check"><input type="checkbox" checked={grant} onChange={e=>setGrant(e.target.checked)}/>Grant the saved ProxBottom service account power access to this new LXC</label>}
+ <h3>Tools to install (optional)</h3><ToolChoices value={tools} change={changeTools} busy={busy} creating/>
+ <p className="muted small">{selectedTools?'The LXC starts after creation. ProxBottom uses a temporary SSH key to install these tools after you verify the guest fingerprint. Choose a Debian/Ubuntu template with SSH and root key access.':'After creation, connect to the guest over SSH in Docker to manage Compose stacks.'} Proxmox API creation does not overwrite an existing guest.</p></>}
  {error&&<p className="error" role="alert">{error}</p>}<footer><button type="button" className="secondary" onClick={close} disabled={busy}>Cancel</button><button className="primary" disabled={busy||!options||!template||!storage||!bridge||(!rootPassword&&!key)}>{busy?'Submitting…':'Create LXC'}</button></footer></form></Modal>
 }
 export function BackupDialog({api,base,label,close,submitted}:{api:Api;base:string;label:string;close:()=>void;submitted:(r:Result)=>void}){

@@ -10,6 +10,8 @@ import (
 )
 
 func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
+	setups := newLXCSetups()
+	setups.register(register)
 	register("GET /api/proxmox", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.ListPVE(r.Context())
 		if err != nil {
@@ -183,7 +185,8 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 		var in struct {
 			proxmox.Credentials
 			proxmox.CreateLXC
-			Confirmed bool `json:"confirmed"`
+			Tools     *hosts.Operation `json:"tools,omitempty"`
+			Confirmed bool             `json:"confirmed"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -199,10 +202,29 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 			fail(w, 400, err.Error())
 			return
 		}
+		var setup *lxcSetup
+		if in.Tools != nil {
+			if in.Tools.Action != "install-tools" {
+				fail(w, 400, "invalid setup tools operation")
+				return
+			}
+			setup, err = setups.prepare(r.PathValue("name"), r.PathValue("node"), client, &in.CreateLXC, *in.Tools)
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+		}
 		out, err := client.CreateGuest(ctx, r.PathValue("node"), in.CreateLXC)
 		if err != nil {
+			if setup != nil {
+				setups.discard(setup)
+			}
 			fail(w, 400, err.Error())
 			return
+		}
+		if setup != nil {
+			out.SetupID = setup.id
+			setup.created(out.UPID)
 		}
 		writeJSON(w, 202, out)
 	}))
