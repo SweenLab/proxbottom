@@ -13,21 +13,43 @@ const verbs={start:'Start',shutdown:'Shut down',reboot:'Restart'} as const
 const fmtMemory=(bytes:number)=>(bytes/1024/1024/1024).toFixed(1)+' GiB'
 
 function AddPVE({api,close,saved}:{api:Api;close:()=>void;saved:()=>void}){
+ const [mode,setMode]=useState<'automatic'|'manual'>('automatic')
  const [name,setName]=useState(''),[address,setAddress]=useState(''),[port,setPort]=useState(8006),[tokenID,setTokenID]=useState(''),[secret,setSecret]=useState(''),[pin,setPin]=useState(''),[verified,setVerified]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
- const observe=async()=>{setBusy(true);setError('');setVerified(false);try{const result=await api<{fingerprint:string}>('/api/proxmox/probe','POST',{address,port});setPin(result.fingerprint)}catch(e){setError(message(e))}finally{setBusy(false)}}
- const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{await api('/api/proxmox','POST',{name,address,port,token_id:tokenID,secret,fingerprint:pin,verified});setSecret('');saved()}catch(e){setError(message(e))}finally{setBusy(false)}}
- return <Modal title="Add Proxmox host" close={close}><form className="form" onSubmit={submit}>
- <label>Name<input required placeholder="mayhemgremlin" value={name} onChange={e=>setName(e.target.value)}/></label>
- <label>Proxmox address<input required placeholder="Hostname or IP" value={address} onChange={e=>{setAddress(e.target.value);setVerified(false);setPin('')}}/></label>
- <label>HTTPS port<input type="number" min={1} max={65535} required value={port} onChange={e=>{setPort(Number(e.target.value));setVerified(false);setPin('')}}/></label>
- <label>API token ID<input required placeholder="user@pve!proxbottom" value={tokenID} onChange={e=>setTokenID(e.target.value)}/></label>
- <label>API token secret<input type="password" required autoComplete="off" value={secret} onChange={e=>setSecret(e.target.value)}/></label>
- <label>SHA256 TLS certificate fingerprint<input required value={pin} onChange={e=>{setPin(e.target.value);setVerified(false)}} placeholder="AA:BB:…"/></label>
- <button type="button" className="secondary" disabled={!address||busy} onClick={observe}>Observe certificate</button>
- <p className="muted small">Compare the fingerprint with the trusted Proxmox console or certificate details. ProxBottom pins it before sending credentials. Use a dedicated, scoped API token.</p>
- <label className="check"><input type="checkbox" required checked={verified} onChange={e=>setVerified(e.target.checked)}/>I independently verified this Proxmox certificate fingerprint.</label>
+ const [username,setUsername]=useState('root@pam'),[password,setPassword]=useState(''),[confirmed,setConfirmed]=useState(false)
+ const resetPin=()=>{setPin('');setVerified(false);setConfirmed(false)}
+ const observe=async()=>{setBusy(true);setError('');resetPin();try{const result=await api<{fingerprint:string}>('/api/proxmox/probe','POST',{address,port});setPin(result.fingerprint)}catch(e){setError(message(e))}finally{setBusy(false)}}
+ const submit=async(e:FormEvent)=>{
+  e.preventDefault();if(busy||!verified||(mode==='automatic'&&!confirmed))return
+  setBusy(true);setError('')
+  try{
+   const host={name,address,port,fingerprint:pin,verified}
+   if(mode==='automatic')await api('/api/proxmox/automatic','POST',{...host,username,password,confirmed})
+   else await api('/api/proxmox','POST',{...host,token_id:tokenID,secret})
+   saved()
+  }catch(e){setError(message(e))}finally{setPassword('');setSecret('');setBusy(false)}
+ }
+ return <Modal title="Add Proxmox host" close={()=>{if(!busy)close()}}><form className="form" onSubmit={submit}>
+ <label>Setup method<select disabled={busy} value={mode} onChange={e=>{setMode(e.target.value as 'automatic'|'manual');setPassword('');setSecret('');setConfirmed(false);setError('')}}><option value="automatic">Automatic setup (recommended)</option><option value="manual">Manual API token</option></select></label>
+ <label>Name<input required disabled={busy} placeholder="mayhemgremlin" value={name} onChange={e=>setName(e.target.value)}/></label>
+ <div className="field-pair"><label>Proxmox address<input required disabled={busy} placeholder="Hostname or IP" value={address} onChange={e=>{setAddress(e.target.value);resetPin()}}/></label>
+ <label>HTTPS port<input type="number" min={1} max={65535} required disabled={busy} value={port} onChange={e=>{setPort(Number(e.target.value));resetPin()}}/></label></div>
+ <label>SHA256 TLS certificate fingerprint<div className="inline-field"><input required disabled={busy} value={pin} onChange={e=>{setPin(e.target.value);setVerified(false);setConfirmed(false)}} placeholder="AA:BB:…"/><button type="button" className="secondary" disabled={!address||busy} onClick={observe}>Observe</button></div></label>
+ <p className="muted small">Compare the fingerprint with your trusted Proxmox certificate details before connecting.</p>
+ <label className="check"><input type="checkbox" required disabled={busy} checked={verified} onChange={e=>{setVerified(e.target.checked);setConfirmed(false)}}/>I independently verified this Proxmox certificate fingerprint.</label>
+ {mode==='automatic'?<>
+ <label>Proxmox username (including realm)<input required disabled={busy||!verified} placeholder="root@pam" autoComplete="off" value={username} onChange={e=>{setUsername(e.target.value);setConfirmed(false)}}/></label>
+ <label>Proxmox password<input type="password" required disabled={busy||!verified} autoComplete="off" value={password} onChange={e=>{setPassword(e.target.value);setConfirmed(false)}}/></label>
+ <p className="muted small">Used once, never saved. ProxBottom creates a dedicated user and token for inventory and power controls on currently discovered LXCs. New LXCs need additional power permissions. For two-factor authentication, use Manual API token.</p>
+ {location.protocol==='http:'&&<p className="warning">This page uses HTTP. Your credentials will not be encrypted between your browser and ProxBottom. Use HTTPS where possible; only proceed on a trusted private network.</p>}
+ <label className="check"><input type="checkbox" required disabled={busy||!verified} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I authorize creation of a dedicated service user, API token and scoped roles on this Proxmox server.</label>
+ </>:<>
+ <label>API token ID<input required disabled={busy||!verified} placeholder="user@pve!proxbottom" value={tokenID} onChange={e=>setTokenID(e.target.value)}/></label>
+ <label>API token secret<input type="password" required disabled={busy||!verified} autoComplete="off" value={secret} onChange={e=>setSecret(e.target.value)}/></label>
+ <p className="muted small">Use a dedicated, scoped API token created in Proxmox.</p>
+ {location.protocol==='http:'&&<p className="warning">This page uses HTTP. Your token will not be encrypted between your browser and ProxBottom. Use HTTPS where possible.</p>}
+ </>}
  {error&&<p className="error" role="alert">{error}</p>}
- <footer><button type="button" className="secondary" onClick={close}>Cancel</button><button className="primary" disabled={!verified||busy}>{busy?'Connecting…':'Connect and discover'}</button></footer>
+ <footer><button type="button" className="secondary" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={!verified||busy||(mode==='automatic'&&!confirmed)}>{busy?'Connecting…':mode==='automatic'?'Set up and connect':'Connect and discover'}</button></footer>
  </form></Modal>
 }
 
@@ -60,6 +82,6 @@ export function ProxmoxPanel({api,dockerHosts,openDocker}:{api:Api;dockerHosts:H
  </main>
  {add&&<AddPVE api={api} close={()=>setAdd(false)} saved={()=>{setAdd(false);void reloadHosts()}}/>}
  {target&&<Modal title={verbs[target.action]+' LXC '+target.lxc.vmid+'?'} close={()=>setTarget(null)}><div className="form"><p>{verbs[target.action]} <strong>{target.lxc.name}</strong> on {target.node} via Proxmox. {target.action!=='start'?'This may interrupt every service inside the LXC.':''}</p>{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" onClick={()=>setTarget(null)} disabled={busy}>Cancel</button><button className="primary" onClick={act} disabled={busy}>{busy?'Submitting…':verbs[target.action]}</button></footer></div></Modal>}
- {remove&&<Modal title="Remove Proxmox connection?" close={()=>setRemove(false)}><div className="form"><p>This removes the saved connection and token from ProxBottom. No LXC or Proxmox configuration will change.</p>{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" onClick={()=>setRemove(false)} disabled={busy}>Cancel</button><button className="primary" onClick={removeHost} disabled={busy}>Remove</button></footer></div></Modal>}
+ {remove&&<Modal title="Remove Proxmox connection?" close={()=>setRemove(false)}><div className="form"><p>This removes the saved connection and token from ProxBottom. To revoke remote access, remove the corresponding token and any dedicated service user and roles in Proxmox Permissions. No LXC or Proxmox configuration will change.</p>{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" onClick={()=>setRemove(false)} disabled={busy}>Cancel</button><button className="primary" onClick={removeHost} disabled={busy}>Remove</button></footer></div></Modal>}
  </div>
 }

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"github.com/SweenLab/proxbottom/internal/hosts"
 	"github.com/SweenLab/proxbottom/internal/proxmox"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
@@ -45,6 +47,42 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 			return
 		}
 		if err := s.AddPVE(r.Context(), in.Host, in.Secret); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 201, map[string]bool{"ok": true})
+	})
+	register("POST /api/proxmox/automatic", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			proxmox.Host
+			Username  string `json:"username"`
+			Password  string `json:"password"`
+			Verified  bool   `json:"verified"`
+			Confirmed bool   `json:"confirmed"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Verified || !in.Confirmed {
+			fail(w, 400, "Verify the Proxmox certificate and approve automatic credential creation first")
+			return
+		}
+		if in.TokenID != "" {
+			fail(w, 400, "Automatic setup generates its own API token")
+			return
+		}
+		var exists int
+		if err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM proxmox_hosts WHERE name=? OR (address=? AND port=?))", in.Name, in.Address, in.Port).Scan(&exists); err != nil {
+			fail(w, 500, "Could not check existing Proxmox connections")
+			return
+		}
+		if exists != 0 {
+			fail(w, 400, "Proxmox connection already exists")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+		defer cancel()
+		if err := proxmox.Provision(ctx, in.Host, in.Username, in.Password, s.AddPVE); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}

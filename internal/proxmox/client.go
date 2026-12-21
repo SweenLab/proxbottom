@@ -63,15 +63,25 @@ func parsePin(s string) ([]byte, error) {
 	}
 	return p, nil
 }
-func (h Host) Validate() error {
-	if !namePattern.MatchString(h.Name) || !tokenPattern.MatchString(h.TokenID) {
-		return errors.New("invalid name or API token ID (user@realm!token)")
+func (h Host) validateEndpoint() error {
+	if !namePattern.MatchString(h.Name) {
+		return errors.New("invalid Proxmox host name")
 	}
+
 	if err := checkAddress(h.Address, h.Port); err != nil {
 		return err
 	}
 	_, err := parsePin(h.Fingerprint)
 	return err
+}
+func (h Host) Validate() error {
+	if err := h.validateEndpoint(); err != nil {
+		return err
+	}
+	if !tokenPattern.MatchString(h.TokenID) {
+		return errors.New("invalid API token ID (user@realm!token)")
+	}
+	return nil
 }
 func fingerprint(raw []byte) string {
 	sum := sha256.Sum256(raw)
@@ -107,6 +117,8 @@ func Observe(ctx context.Context, address string, port int) (string, error) {
 type Client struct {
 	host   Host
 	secret string
+	ticket string
+	csrf   string
 	http   *http.Client
 }
 
@@ -117,6 +129,10 @@ func New(h Host, secret string) (*Client, error) {
 	if !secretPattern.MatchString(secret) {
 		return nil, errors.New("invalid API token secret")
 	}
+	return &Client{host: h, secret: secret, http: pinnedHTTP(h)}, nil
+}
+
+func pinnedHTTP(h Host) *http.Client {
 	pin, _ := parsePin(h.Fingerprint)
 	// Pin the complete independently verified leaf certificate. No fallback to
 	// trusting arbitrary self-signed certificates. Reject redirects entirely.
@@ -135,7 +151,7 @@ func New(h Host, secret string) (*Client, error) {
 		}
 		return nil
 	}}, DialContext: (&net.Dialer{Timeout: 8 * time.Second}).DialContext, DisableKeepAlives: true}
-	return &Client{host: h, secret: secret, http: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 func (c *Client) call(ctx context.Context, method, path string, params url.Values, out any) error {
 	u := url.URL{Scheme: "https", Host: net.JoinHostPort(c.host.Address, strconv.Itoa(c.host.Port)), Path: "/api2/json" + path}
@@ -147,7 +163,14 @@ func (c *Client) call(ctx context.Context, method, path string, params url.Value
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "PVEAPIToken="+c.host.TokenID+"="+c.secret)
+	if c.ticket != "" {
+		req.AddCookie(&http.Cookie{Name: "PVEAuthCookie", Value: c.ticket})
+		if method != "GET" {
+			req.Header.Set("CSRFPreventionToken", c.csrf)
+		}
+	} else if c.secret != "" {
+		req.Header.Set("Authorization", "PVEAPIToken="+c.host.TokenID+"="+c.secret)
+	}
 	if params != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
