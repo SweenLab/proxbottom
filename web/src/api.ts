@@ -1,6 +1,6 @@
 export type Host = {name:string;address:string;port:number;username:string;fingerprint:string;auth:'key'|'password'}
 export type ComposeContext = {source?:string;working_dir:string;config_files:string[];env_files?:string[];env_context_known:boolean;profiles?:string[]}
-export type Container = {id:string;name:string;image:string;state:string;health?:string;service?:string}
+export type Container = {id:string;name:string;image:string;state:string;health?:string;service?:string;ports?:Record<string,{HostIp:string;HostPort:string}[]|null>}
 export type Stack = {project:string;containers:Container[];context?:ComposeContext;warning?:string}
 export type Inventory = {host:string;stacks:Stack[];standalone:Container[];discovered_at:string}
 export type JobStep = {label:string;command?:string;status:string;started_at:number;finished_at:number|null}

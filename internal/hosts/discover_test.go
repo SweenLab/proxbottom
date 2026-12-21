@@ -195,7 +195,7 @@ func TestInspectTemplateWithoutHealthOrLabels(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if err = tmpl.Execute(&out, map[string]any{
-		"Id": strings.Repeat("a", 64), "Name": "/test", "Config": map[string]any{"Image": "alpine:3.23", "Labels": nil}, "State": map[string]any{"Status": "running"},
+		"Id": strings.Repeat("a", 64), "Name": "/test", "NetworkSettings": map[string]any{"Ports": map[string]any{"80/tcp": []map[string]string{{"HostIp": "0.0.0.0", "HostPort": "8080"}}}}, "Config": map[string]any{"Image": "alpine:3.23", "Labels": nil}, "State": map[string]any{"Status": "running"},
 	}); err != nil {
 		t.Fatal(err)
 	}

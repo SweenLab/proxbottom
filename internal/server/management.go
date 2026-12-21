@@ -204,6 +204,34 @@ func registerManagement(mux *http.ServeMux, m manager.Manager, password string, 
 		}
 	}
 	registerStackFiles(register, withHost, m.Store)
+	register("GET /api/hosts/{name}/containers/{id}/logs", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
+		auth, err := m.Store.AuthMethod(h)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		logs, err := hosts.ContainerLogs(r.Context(), h, auth, r.PathValue("id"))
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, map[string]string{"logs": logs})
+	}))
+	register("GET /api/hosts/{name}/containers/{id}/stats", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
+		auth, err := m.Store.AuthMethod(h)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		stats, err := hosts.ReadContainerStats(r.Context(), h, auth, r.PathValue("id"))
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, stats)
+	}))
 	register("GET /api/hosts/{name}/public-key", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
 		signer, err := m.Store.Signer(h)
 		if err != nil {

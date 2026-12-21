@@ -18,7 +18,7 @@ type Operation struct {
 	Docker   bool     `json:"docker,omitempty"`
 }
 
-var packageChoices = map[string]string{"curl": "curl", "wget": "wget", "git": "git", "nano": "nano", "jq": "jq", "unzip": "unzip", "ping": "iputils-ping", "ssh": "openssh-server", "sudo": "sudo", "python": "python3 python3-pip python3-venv"}
+var packageChoices = map[string]string{"curl": "curl", "wget": "wget", "git": "git", "nano": "nano", "jq": "jq", "unzip": "unzip", "ping": "iputils-ping", "ssh": "openssh-server", "sudo": "sudo", "python": "python3 python3-pip python3-venv", "tailscale": "tailscale"}
 
 func (o Operation) Validate() error {
 	switch o.Action {
@@ -100,11 +100,41 @@ export DEBIAN_FRONTEND=noninteractive
 	}
 	if len(o.Packages) > 0 {
 		args := []string{}
+		tailscale := false
 		for _, p := range o.Packages {
+			if p == "tailscale" {
+				tailscale = true
+				continue
+			}
 			args = append(args, packageChoices[p])
 		}
-		if err := run("Installing selected tools", "apt-get install -y", guard+"apt-get install -y "+strings.Join(args, " ")); err != nil {
-			return err
+		if len(args) > 0 {
+			if err := run("Installing selected tools", "apt-get install -y", guard+"apt-get install -y "+strings.Join(args, " ")); err != nil {
+				return err
+			}
+		}
+		if tailscale {
+			// Install only; the user enrolls the guest in their own tailnet separately.
+			const setup = `if command -v tailscale >/dev/null 2>&1; then exit 0; fi
+case "${VERSION_CODENAME:-}" in ''|*[!a-z0-9-]*) exit 1 ;; esac
+if ! apt-cache show tailscale >/dev/null 2>&1; then
+  [ ! -e /etc/apt/sources.list.d/tailscale.list ] && [ ! -e /usr/share/keyrings/tailscale-archive-keyring.gpg ] || exit 1
+  apt-get install -y ca-certificates curl
+  install -d -m 0755 /usr/share/keyrings
+  key=$(mktemp); list=$(mktemp)
+  trap 'rm -f "$key" "$list"' EXIT
+  curl -fsSL "https://pkgs.tailscale.com/stable/$ID/$VERSION_CODENAME.noarmor.gpg" -o "$key"
+  curl -fsSL "https://pkgs.tailscale.com/stable/$ID/$VERSION_CODENAME.tailscale-keyring.list" -o "$list"
+  install -m 0644 "$key" /usr/share/keyrings/tailscale-archive-keyring.gpg
+  install -m 0644 "$list" /etc/apt/sources.list.d/tailscale.list
+  apt-get update
+fi
+apt-get install -y tailscale
+tailscale version
+`
+			if err := run("Installing Tailscale", "Install Tailscale from its signed apt repository", guard+setup); err != nil {
+				return err
+			}
 		}
 	}
 	if o.Docker {

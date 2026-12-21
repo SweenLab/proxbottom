@@ -20,7 +20,7 @@ import (
 )
 
 const listCommand = "docker ps -a --no-trunc --format '{{.ID}}'"
-const inspectCommand = `docker inspect --type container --format '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{{json .State.Status}},"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},"project":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project")}}{{else}}null{{end}},"service":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.service")}}{{else}}null{{end}},"working_dir":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.working_dir")}}{{else}}null{{end}},"config_files":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.config_files")}}{{else}}null{{end}},"environment_file":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.environment_file")}}{{else}}null{{end}}}'`
+const inspectCommand = `docker inspect --type container --format '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{{json .State.Status}},"ports":{{json .NetworkSettings.Ports}},"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},"project":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project")}}{{else}}null{{end}},"service":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.service")}}{{else}}null{{end}},"working_dir":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.working_dir")}}{{else}}null{{end}},"config_files":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.config_files")}}{{else}}null{{end}},"environment_file":{{with index .Config "Labels"}}{{json (index . "com.docker.compose.project.environment_file")}}{{else}}null{{end}}}'`
 const maxContainers = 2048
 const maxOutput = 8 << 20
 
@@ -62,17 +62,23 @@ func (c ComposeContext) Valid() bool {
 	return true
 }
 
+type PortBinding struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}
+
 type Container struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Image           string `json:"image"`
-	State           string `json:"state"`
-	Health          string `json:"health,omitempty"`
-	Project         string `json:"project,omitempty"`
-	Service         string `json:"service,omitempty"`
-	WorkingDir      string `json:"-"`
-	ConfigFiles     string `json:"-"`
-	EnvironmentFile string `json:"-"`
+	Ports           map[string][]PortBinding `json:"ports,omitempty"`
+	ID              string                   `json:"id"`
+	Name            string                   `json:"name"`
+	Image           string                   `json:"image"`
+	State           string                   `json:"state"`
+	Health          string                   `json:"health,omitempty"`
+	Project         string                   `json:"project,omitempty"`
+	Service         string                   `json:"service,omitempty"`
+	WorkingDir      string                   `json:"-"`
+	ConfigFiles     string                   `json:"-"`
+	EnvironmentFile string                   `json:"-"`
 }
 
 type Stack struct {

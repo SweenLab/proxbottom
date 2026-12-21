@@ -10,9 +10,9 @@ An open-source, self-hosted, agentless Proxmox and Docker manager from SweenLab.
 
 ## Features
 
-- Docker: agentless SSH enrollment, Compose discovery, files and new stacks, lifecycle actions, manual and scheduled updates, expandable activity.
+- Docker: agentless SSH enrollment, Compose discovery, files and new stacks, lifecycle actions, manual and scheduled updates, expandable activity, searchable container inventory, published ports, on-demand CPU/RAM and logs.
 - Proxmox: automatic or manual API-token setup, LXC discovery, start, graceful shutdown, restart, creation from downloaded templates, backup now and native recurring backups.
-- Guest maintenance: Debian/Ubuntu package updates and selected tools including Docker Engine and Compose, over verified guest SSH. No SSH into Proxmox nodes.
+- Guest maintenance: Debian/Ubuntu package updates and selected tools including Docker Engine and Compose and optional Tailscale, over verified guest SSH. No SSH into Proxmox nodes.
 - Independent hosts, optional bulk Docker onboarding, and safe removal of saved connections.
 
 The application provides real operations, not simulated UI controls. Test on disposable guests and stacks first: automated tests use isolated Docker and simulated Proxmox endpoints, and not every operation has been validated on a real Proxmox server.
@@ -66,7 +66,11 @@ TZ=America/New_York
 
 Fill in your password privately. Use single quotes around the password if it contains a dollar sign. Restrict file permissions and start the service:
 
-For isolated testing only, set `PROXBOTTOM_ALLOW_SHORT_PASSWORD=true` in `.env` to allow a six-character minimum. Keep the default `false` for normal use. To generate a strong random password instead, run `openssl rand -hex 16` locally and copy the result into `.env` (never share it or commit the file).
+For isolated testing only, set `PROXBOTTOM_ALLOW_SHORT_PASSWORD=true` in `.env` to allow a six-character minimum. Keep the default `false` for normal use. To generate a strong random password instead, generate one locally and copy the result into `.env` (never share it or commit the file).
+
+```bash
+openssl rand -hex 32
+```
 
 ```bash
 chmod 600 .env
@@ -103,7 +107,13 @@ chmod 600 .env
 nano .env
 ```
 
-Choose a unique admin password of at least 12 characters. Set the timezone as needed. Docker Compose reads the .env file; do not commit it.
+Choose a unique admin password of at least 12 characters. To generate a strong random password, run:
+
+```bash
+openssl rand -hex 32
+```
+
+Copy the result into `.env` privately. Set the timezone as needed. Docker Compose reads the .env file; do not commit it.
 
 ```bash
 docker compose up --build -d
@@ -158,7 +168,7 @@ Development preview credentials and database names from the previous DockBottom 
 
 Select **Create LXC** on a connected Proxmox node. Load the node's downloaded templates, storage and network bridges. Choose the guest ID, hostname, resources, network (including optional MTU), root credentials and nesting. The stored API token may be used if it has enough privileges; otherwise enter a one-time administrative login. For automatically enrolled hosts, opt in to a power permission grant after successful guest creation. If the grant fails or the app restarts before it finishes, grant the corresponding scoped role manually in Proxmox.
 
-The new guest appears after inventory refresh. Connect its SSH login under Docker (the OS template must supply an SSH server and permit the chosen authentication). Use **Maintenance** to install Docker and other selected tools or upgrade Debian/Ubuntu packages. Root SSH access is required. No Proxmox host shell or agent is used; template download and advanced host/guest settings stay in Proxmox.
+The new guest appears after inventory refresh. Connect its SSH login under Docker (the OS template must supply an SSH server and permit the chosen authentication). Use **Maintenance** to install Docker and other selected tools or upgrade Debian/Ubuntu packages. Optional Tailscale installation uses its signed apt repository; configure TUN access in Proxmox and enroll in your own tailnet separately. Root SSH access is required. No Proxmox host shell or agent is used; template download and advanced host/guest settings stay in Proxmox.
 
 Create a stack in a new directory from **Create stack**, then create additional text configuration files in **Edit files**. The parent directory must exist; existing paths are never overwritten. Review the configuration and select **Up** to deploy. **Actions** supports up, down, start, stop and restart. Down removes the stack's containers and networks, not named volumes; anonymous volumes may not be reattached. Disable automatic updates before stopping a stack or performing guest maintenance.
 

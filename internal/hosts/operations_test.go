@@ -45,3 +45,19 @@ func TestMaintenanceOperations(t *testing.T) {
 		t.Fatalf("maintenance %v, %d calls", e, calls.Load())
 	}
 }
+
+func TestOptionalTailscaleInstallation(t *testing.T) {
+	key := randomSigner(t)
+	h, _, calls := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(cmd string) ([]byte, error) {
+		if strings.HasSuffix(cmd, "apt-get update") || strings.HasSuffix(cmd, "export DEBIAN_FRONTEND=noninteractive\n") {
+			return nil, nil
+		}
+		if strings.Contains(cmd, "pkgs.tailscale.com/stable/") && strings.Contains(cmd, "apt-get install -y tailscale") && !strings.Contains(cmd, "tailscale up") {
+			return nil, nil
+		}
+		return nil, errors.New("unexpected command")
+	})
+	if e := Operate(context.Background(), h, ssh.PublicKeys(key), MaintenanceProject, ComposeContext{}, Operation{Action: "install-tools", Packages: []string{"tailscale"}}, func(UpdateStage) {}); e != nil || calls.Load() != 3 {
+		t.Fatalf("optional Tailscale install: %v, %d calls", e, calls.Load())
+	}
+}
