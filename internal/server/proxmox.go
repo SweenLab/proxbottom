@@ -122,6 +122,34 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
+	register("POST /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/connect-docker", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			hosts.Host
+			Password string `json:"password"`
+			Verified bool   `json:"verified"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Verified {
+			fail(w, 400, "Verify the SSH fingerprint before authenticating")
+			return
+		}
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil || vmid < 100 || vmid > 999999999 {
+			fail(w, 400, "invalid LXC ID")
+			return
+		}
+		pw := []byte(in.Password)
+		defer clear(pw)
+		inv, err := s.EnrollDiscoveredLXC(r.Context(), r.PathValue("name"), r.PathValue("node"), vmid, in.Host, pw)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 201, inv)
+	})
+
 	withClient := func(handler func(http.ResponseWriter, *http.Request, *proxmox.Client)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			c, err := s.PVEClient(r.Context(), r.PathValue("name"))
