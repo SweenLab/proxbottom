@@ -14,7 +14,7 @@ function ActivityRow({job}:{job:Job}){
  return <>
  <tr>
   <td><button className="activity-disclosure" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded?'Hide':'Show'} activity details for ${job.host} / ${job.project}, job ${job.id}`} onClick={()=>setExpanded(value=>!value)}><span className={'chevron '+(expanded?'expanded':'')} aria-hidden="true">›</span>{formatTime(job.created_at)}</button></td>
-  <td>{job.host} / {job.project}</td>
+  <td>{job.host} / {job.project==='@host'?'Maintenance':job.project}</td>
   <td><span className={'job-status '+job.status}>{job.status}</span></td>
   <td>{job.trigger} · {job.message||'Waiting for worker'}</td>
  </tr>
@@ -29,11 +29,11 @@ function ActivityRow({job}:{job:Job}){
     <span className={'job-status '+step.status}>{step.status}</span>
     <div className="step-main"><span>{step.label}</span>{step.command&&<code>{step.command}</code>}</div>
     <span className="step-time muted small">{duration(step.started_at,step.finished_at)}</span>
-   </li>)}</ol>:<p className="muted small">{job.status==='queued'?'Waiting for worker.':job.status==='running'?'Waiting for the first stage.':'Detailed stages were not recorded for this earlier update.'}</p>}
+   </li>)}</ol>:<p className="muted small">{job.status==='queued'?'Waiting for worker.':job.status==='running'?'Waiting for the first stage.':'Detailed stages were not recorded for this earlier operation.'}</p>}
   </div>
  </td></tr>
  </>
 }
 export function Activity({jobs}:{jobs:Job[]}){
- return <section className="activity"><h2>Activity</h2>{jobs.length===0?<p className="muted small">No update jobs yet.</p>:<div className="activity-scroll"><table><thead><tr><th>Time</th><th>Stack</th><th>Status</th><th>Event</th></tr></thead><tbody>{jobs.map(job=><ActivityRow key={job.id} job={job}/>)}</tbody></table></div>}</section>
+ return <section className="activity"><h2>Activity</h2>{jobs.length===0?<p className="muted small">No operations yet.</p>:<div className="activity-scroll"><table><thead><tr><th>Time</th><th>Stack</th><th>Status</th><th>Event</th></tr></thead><tbody>{jobs.map(job=><ActivityRow key={job.id} job={job}/>)}</tbody></table></div>}</section>
 }

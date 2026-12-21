@@ -223,3 +223,63 @@ func SaveStackFile(ctx context.Context, h Host, auth ssh.AuthMethod, c ComposeCo
 	}
 	return FileSaveResult{BackupPath: backup, Revision: next}, nil
 }
+
+// CreateStackFile writes a new file only. The parent must exist and be
+// canonical; noclobber rejects existing files, including symlinks.
+func CreateStackFile(ctx context.Context, h Host, auth ssh.AuthMethod, c ComposeContext, requested, content string) error {
+	f, err := ResolveStackFile(c, requested)
+	if err != nil {
+		return err
+	}
+	if len(content) > MaxEditableFile || !validText(content) {
+		return ErrFileTooLarge
+	}
+	const create = `
+set -eu
+umask 077
+dir=${f%/*}
+[ -d "$dir" ] && [ "$(realpath -e -- "$dir")" = "$dir" ] || exit 40
+[ ! -e "$f" ] && [ ! -L "$f" ] || exit 41
+tmp=$(mktemp -- "$dir/.proxbottom-create.XXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp"
+[ "$(sha256sum < "$tmp" | cut -d ' ' -f 1)" = "$expected" ] || exit 40
+ln -T -- "$tmp" "$f" || exit 41
+`
+	_, err = runFileCommand(ctx, h, auth, "f="+quote(f)+"\nexpected="+quote(revision(content))+"\n"+create, content, 1024)
+	return err
+}
+
+// CreateProject creates a private, new project directory with the Compose and
+// optional environment files. It never overwrites an existing project path.
+func CreateProject(ctx context.Context, h Host, auth ssh.AuthMethod, project, dir, compose, env string, withEnv bool) (ComposeContext, error) {
+	c := ComposeContext{Source: "manual", WorkingDir: dir, ConfigFiles: []string{path.Join(dir, "compose.yaml")}, EnvContextKnown: true}
+	if !projectPattern.MatchString(project) || !validPath(dir) || dir == "/" || dir != path.Clean(dir) || privateEditorPath(dir) || strings.TrimSpace(compose) == "" || len(compose) > MaxEditableFile || len(env) > MaxEditableFile || !validText(compose) || !validText(env) {
+		return c, errors.New("provide a new absolute project directory and valid Compose/environment text")
+	}
+	if withEnv {
+		c.EnvFiles = []string{path.Join(dir, ".env")}
+	}
+	// No remote data is removed on failure. The operator can inspect/register a
+	// partial directory. Existing paths are explicitly rejected.
+	const mkdir = `
+set -eu
+umask 077
+parent=${dir%/*}
+[ -n "$parent" ] || parent=/
+[ -d "$parent" ] && [ "$(realpath -e -- "$parent")" = "$parent" ] || exit 40
+mkdir -- "$dir" || exit 41
+`
+	if _, err := runFileCommand(ctx, h, auth, "dir="+quote(dir)+"\n"+mkdir, "", 1024); err != nil {
+		return c, errors.New("could not create project directory; choose a new path with an existing parent directory")
+	}
+	if err := CreateStackFile(ctx, h, auth, c, "compose.yaml", compose); err != nil {
+		return c, errors.New("project directory created, but Compose file creation failed; inspect the path before retrying")
+	}
+	if withEnv {
+		if err := CreateStackFile(ctx, h, auth, c, ".env", env); err != nil {
+			return c, errors.New("Compose file created, but environment file creation failed; register the existing directory and create the environment file")
+		}
+	}
+	return c, nil
+}

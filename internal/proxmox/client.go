@@ -157,7 +157,11 @@ func (c *Client) call(ctx context.Context, method, path string, params url.Value
 	u := url.URL{Scheme: "https", Host: net.JoinHostPort(c.host.Address, strconv.Itoa(c.host.Port)), Path: "/api2/json" + path}
 	var body io.Reader
 	if params != nil {
-		body = strings.NewReader(params.Encode())
+		if method == "GET" {
+			u.RawQuery = params.Encode()
+		} else {
+			body = strings.NewReader(params.Encode())
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {

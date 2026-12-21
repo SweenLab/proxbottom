@@ -1,0 +1,137 @@
+package hosts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const MaintenanceProject = "@host"
+
+type Operation struct {
+	Action   string   `json:"action"`
+	Packages []string `json:"packages,omitempty"`
+	Docker   bool     `json:"docker,omitempty"`
+}
+
+var packageChoices = map[string]string{"curl": "curl", "wget": "wget", "git": "git", "nano": "nano", "jq": "jq", "unzip": "unzip", "ping": "iputils-ping", "ssh": "openssh-server", "sudo": "sudo", "python": "python3 python3-pip python3-venv"}
+
+func (o Operation) Validate() error {
+	switch o.Action {
+	case "up", "down", "start", "stop", "restart", "os-update":
+		if len(o.Packages) != 0 || o.Docker {
+			return errors.New("unexpected package settings")
+		}
+	case "install-tools":
+		if len(o.Packages) == 0 && !o.Docker {
+			return errors.New("select at least one tool")
+		}
+		seen := map[string]bool{}
+		for _, p := range o.Packages {
+			if packageChoices[p] == "" || seen[p] {
+				return errors.New("unsupported or duplicate tool")
+			}
+			seen[p] = true
+		}
+	default:
+		return errors.New("unsupported operation")
+	}
+	return nil
+}
+func (o Operation) Maintenance() bool { return o.Action == "os-update" || o.Action == "install-tools" }
+
+// Operate executes only enumerated Compose or guest maintenance operations.
+// No arbitrary command, environment argument or output is accepted or persisted.
+func Operate(ctx context.Context, h Host, auth ssh.AuthMethod, project string, c ComposeContext, o Operation, progress func(UpdateStage)) error {
+	if err := o.Validate(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	client, cleanup, err := connect(ctx, h, auth)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	run := func(label, display, cmd string) error {
+		progress(UpdateStage{Label: label, Command: display})
+		session, err := client.NewSession()
+		if err != nil {
+			return errors.New("could not open SSH session")
+		}
+		defer session.Close()
+		if err := session.Run(cmd); err != nil {
+			return fmt.Errorf("%s failed; inspect the guest before retrying", label)
+		}
+		return nil
+	}
+	if !o.Maintenance() {
+		prefix, err := composePrefix(project, c)
+		if err != nil {
+			return err
+		}
+		if err := run("Validating Compose configuration", "docker compose config --quiet", prefix+" config --quiet"); err != nil {
+			return err
+		}
+		commands := map[string]string{"up": "up -d --wait --wait-timeout 120", "down": "down", "start": "start", "stop": "stop", "restart": "restart"}
+		command := commands[o.Action]
+		return run("Compose "+o.Action, "docker compose "+command, prefix+" "+command)
+	}
+	// Require root, supported Debian/Ubuntu and apt; never inject sudo passwords.
+	const guard = `set -eu
+[ "$(id -u)" = 0 ] || exit 1
+. /etc/os-release
+case "$ID" in debian|ubuntu) ;; *) exit 1 ;; esac
+command -v apt-get >/dev/null
+export DEBIAN_FRONTEND=noninteractive
+`
+	if err := run("Checking guest operating system and permissions", "Check Debian/Ubuntu and root access", guard); err != nil {
+		return err
+	}
+	if err := run("Refreshing package lists", "apt-get update", guard+"apt-get update"); err != nil {
+		return err
+	}
+	if o.Action == "os-update" {
+		return run("Upgrading OS packages", "apt-get upgrade -y", guard+"apt-get upgrade -y")
+	}
+	if len(o.Packages) > 0 {
+		args := []string{}
+		for _, p := range o.Packages {
+			args = append(args, packageChoices[p])
+		}
+		if err := run("Installing selected tools", "apt-get install -y", guard+"apt-get install -y "+strings.Join(args, " ")); err != nil {
+			return err
+		}
+	}
+	if o.Docker {
+		// Install from the official signed apt repository, never curl | shell.
+		const dockerSetup = `if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then exit 0; fi
+# An existing Docker installation/repository is never replaced.
+if command -v docker >/dev/null 2>&1; then
+  apt-get install -y docker-compose-plugin
+  docker info >/dev/null
+  docker compose version
+  exit 0
+fi
+[ ! -e /etc/apt/sources.list.d/docker.sources ] && [ ! -e /etc/apt/keyrings/docker.asc ] || exit 1
+apt-get install -y ca-certificates curl
+install -m 0755 -d /etc/apt/keyrings
+curl --fail --silent --show-error --location "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+case "${VERSION_CODENAME:-}" in ''|*[!a-z0-9-]*) exit 1 ;; esac
+printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' "$ID" "$VERSION_CODENAME" "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/docker.sources
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+docker info >/dev/null
+docker compose version
+`
+		if err := run("Installing Docker Engine and Compose", "Install Docker from its signed apt repository", guard+dockerSetup); err != nil {
+			return err
+		}
+	}
+	return nil
+}

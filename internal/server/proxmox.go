@@ -160,6 +160,108 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 			handler(w, r, c)
 		}
 	}
+	register("POST /api/proxmox/{name}/nodes/{node}/create-options", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		var auth proxmox.Credentials
+		if !decode(w, r, &auth) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+		defer cancel()
+		client, err := c.WithCredentials(ctx, auth)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		out, err := client.CreateOptions(ctx, r.PathValue("node"))
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	register("POST /api/proxmox/{name}/nodes/{node}/lxc", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		var in struct {
+			proxmox.Credentials
+			proxmox.CreateLXC
+			Confirmed bool `json:"confirmed"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Confirmed {
+			fail(w, 400, "confirm LXC creation")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		defer cancel()
+		client, err := c.WithCredentials(ctx, in.Credentials)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		out, err := client.CreateGuest(ctx, r.PathValue("node"), in.CreateLXC)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 202, out)
+	}))
+	register("POST /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/backup-options", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		var auth proxmox.Credentials
+		if !decode(w, r, &auth) {
+			return
+		}
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil {
+			fail(w, 400, "invalid LXC ID")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+		defer cancel()
+		client, err := c.WithCredentials(ctx, auth)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		out, err := client.BackupOptions(ctx, r.PathValue("node"), vmid)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	register("POST /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/backup", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		var in struct {
+			proxmox.Credentials
+			proxmox.BackupRequest
+			Confirmed bool `json:"confirmed"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Confirmed {
+			fail(w, 400, "confirm backup action")
+			return
+		}
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil {
+			fail(w, 400, "invalid LXC ID")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+		defer cancel()
+		client, err := c.WithCredentials(ctx, in.Credentials)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		out, err := client.Backup(ctx, r.PathValue("node"), vmid, in.BackupRequest)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 202, out)
+	}))
 	register("GET /api/proxmox/{name}/inventory", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
 		inv, err := c.Inventory(r.Context())
 		if err != nil {

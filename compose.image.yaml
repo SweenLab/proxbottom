@@ -1,0 +1,25 @@
+name: proxbottom
+
+services:
+  proxbottom:
+    image: ghcr.io/sweenlab/proxbottom:latest
+    container_name: proxbottom
+    restart: unless-stopped
+    ports:
+      - "8008:8008"
+    environment:
+      TZ: ${TZ:-UTC}
+      PROXBOTTOM_ADMIN_PASSWORD: ${PROXBOTTOM_ADMIN_PASSWORD:-}
+      PROXBOTTOM_ALLOW_SHORT_PASSWORD: ${PROXBOTTOM_ALLOW_SHORT_PASSWORD:-false}
+    volumes:
+      - proxbottom-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  proxbottom-data:

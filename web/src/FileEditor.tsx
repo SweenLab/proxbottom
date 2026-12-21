@@ -14,6 +14,7 @@ export function FileEditor({api,host,stack,close,scheduleActive}:{api:Api;host:s
  const base=projectPath(host,stack.project)
  const [list,setList]=useState<FileList|null>(null),[file,setFile]=useState<FileData|null>(null)
  const [requested,setRequested]=useState(''),[custom,setCustom]=useState(''),[draft,setDraft]=useState('')
+ const [creating,setCreating]=useState(false),[newPath,setNewPath]=useState(''),[newContent,setNewContent]=useState('')
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saved,setSaved]=useState('')
  const dirty=!!file&&draft!==normalize(file.content)
  const bytes=new TextEncoder().encode(draft).length
@@ -64,13 +65,16 @@ export function FileEditor({api,host,stack,close,scheduleActive}:{api:Api;host:s
    setFile({...file,content,revision:result.revision});setSaved(result.backup_path)
   }catch(e){setError(message(e))}finally{setBusy(false)}
  }
+ const create=async(e:FormEvent)=>{e.preventDefault();if(busy||scheduleActive||!newPath.trim())return;setBusy(true);setError('');try{await api(base+'/file','POST',{path:newPath.trim(),content:newContent,confirmed:true});setCreating(false);setNewContent('');const next=await api<FileData>(base+'/file?path='+encodeURIComponent(newPath.trim()));setFile(next);setRequested(newPath.trim());setDraft(normalize(next.content));setSaved('')}catch(e){setError(message(e))}finally{setBusy(false)}}
  const openCustom=(e:FormEvent)=>{e.preventDefault();void openFile(custom.trim())}
  return <Modal title={'Edit files · '+stack.project} close={closeEditor} wide><div className="form file-editor">
-  <p className="muted small">Edit existing files on <strong>{host}</strong>. Saving creates a private backup; use Update stack separately to deploy changes.</p>
+  <p className="muted small">Edit or create files on <strong>{host}</strong>. Saving creates a private backup; use Update stack separately to deploy changes.</p>
   {loading?<p className="muted">Loading stack files…</p>:list&&<>
    <label>Stack files<select value={list.files.some(f=>f.path===requested)?requested:''} disabled={busy} onChange={e=>void openFile(e.target.value)}><option value="" disabled>Select a file</option>{list.files.map(f=><option key={f.path} value={f.path}>{f.path} · {f.kind}</option>)}</select></label>
    <form onSubmit={openCustom}><label>Other config file (relative to {list.working_dir})<div className="inline-field"><input value={custom} onChange={e=>setCustom(e.target.value)} placeholder="config/settings.yml" disabled={busy}/><button className="secondary" disabled={!custom.trim()||busy}>Open</button></div></label></form>
   </>}
+  {list&&!creating&&<button className="secondary" disabled={busy||scheduleActive} onClick={()=>{if(discard())setCreating(true)}}>＋ Create file</button>}
+  {creating&&<form className="form" onSubmit={create}><label>New file path (relative to project)<input required placeholder="config.yml" value={newPath} onChange={e=>setNewPath(e.target.value)}/></label><label>Contents<textarea rows={6} value={newContent} onChange={e=>setNewContent(e.target.value)}/></label><footer><button type="button" className="secondary" onClick={()=>setCreating(false)} disabled={busy}>Cancel</button><button className="primary" disabled={busy||scheduleActive}>Create file</button></footer></form>}
   {scheduleActive&&<p className="warning">Turn off automatic updates on this host before saving. You can still view files.</p>}
   {file&&<><div className="file-toolbar"><code>{file.path}</code><button className="secondary small" disabled={busy} onClick={()=>void openFile(requested)}>↻ Reload</button></div><label className="file-label">File contents<textarea className="file-content" aria-label="File contents" value={draft} onChange={e=>{setDraft(e.target.value);setSaved('')}} spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" wrap="off" disabled={busy}/></label><div className="file-toolbar muted small"><span>{dirty?'Unsaved changes':'No unsaved changes'}</span><span>{bytes.toLocaleString()} / {maxBytes.toLocaleString()} bytes</span></div><p className="muted small">Environment and config files may contain secrets. Use a trusted connection.</p></>}
   {error&&<p role="alert" className="error">{error}</p>}

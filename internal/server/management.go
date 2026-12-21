@@ -270,6 +270,26 @@ func registerManagement(mux *http.ServeMux, m manager.Manager, password string, 
 		}
 		writeJSON(w, 202, map[string]int64{"job_id": id})
 	}))
+	register("POST /api/hosts/{name}/operations", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
+		var in struct {
+			hosts.Operation
+			Project   string `json:"project"`
+			Confirmed bool   `json:"confirmed"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Confirmed {
+			fail(w, 400, "Confirm the operation first")
+			return
+		}
+		id, err := m.QueueOperation(r.Context(), h, in.Project, in.Operation)
+		if err != nil {
+			fail(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 202, map[string]int64{"job_id": id})
+	}))
 	register("PUT /api/hosts/{name}/projects/{project}/schedule", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
 		var in struct {
 			Enabled   *bool    `json:"enabled"`

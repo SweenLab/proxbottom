@@ -1,4 +1,4 @@
-name: Foundation CI
+name: ProxBottom CI
 
 on:
   push:
@@ -40,7 +40,7 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8008/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["database"] == "ready"'
           docker compose exec -T proxbottom test -f /data/proxbottom.db
           docker compose exec -T proxbottom sh -c 'test "$(cat /data/.ci-volume-check)" = persistent'
-      - name: Publish verified preview image
+      - name: Publish verified container image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -49,9 +49,11 @@ jobs:
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           image="$(docker inspect proxbottom --format '{{.Image}}')"
+          docker tag "$image" ghcr.io/sweenlab/proxbottom:latest
           docker tag "$image" ghcr.io/sweenlab/proxbottom:preview
           docker tag "$image" "ghcr.io/sweenlab/proxbottom:sha-${GITHUB_SHA}"
           docker push "ghcr.io/sweenlab/proxbottom:sha-${GITHUB_SHA}"
+          docker push ghcr.io/sweenlab/proxbottom:latest
           docker push ghcr.io/sweenlab/proxbottom:preview
           docker logout ghcr.io
       - name: Show diagnostics if a check fails

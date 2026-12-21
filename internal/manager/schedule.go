@@ -258,7 +258,7 @@ func (m Manager) tickSchedules(ctx context.Context, now int64) error {
 		}
 		// Skip an occurrence when the same stack already has a pending update.
 		_, err := tx.ExecContext(ctx, `INSERT INTO update_jobs(host_id,project,config,trigger,status,created_at)
-  SELECT ?,?,?,'scheduled','queued',? WHERE NOT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=? AND project=? AND status IN ('queued','running'))`, s.id, s.project, s.raw, now, s.id, s.project)
+  SELECT ?,?,?,'scheduled','queued',? WHERE NOT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=? AND (project=? OR project='@host') AND status IN ('queued','running'))`, s.id, s.project, s.raw, now, s.id, s.project)
 		if err != nil {
 			return err
 		}

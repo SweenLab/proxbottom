@@ -68,7 +68,7 @@ func (m Manager) approved(ctx context.Context, h hosts.Host, project string) (ho
 func enqueue(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, hID, project, config, trigger string, now int64) (int64, error) {
-	r, err := db.ExecContext(ctx, "INSERT INTO update_jobs(host_id,project,config,trigger,status,created_at) SELECT ?,?,?,?,'queued',? WHERE EXISTS(SELECT 1 FROM compose_overrides WHERE host_id=? AND project=? AND config=?)", hID, project, config, trigger, now, hID, project, config)
+	r, err := db.ExecContext(ctx, "INSERT INTO update_jobs(host_id,project,config,trigger,status,created_at) SELECT ?,?,?,?,'queued',? WHERE EXISTS(SELECT 1 FROM compose_overrides WHERE host_id=? AND project=? AND config=?) AND NOT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=? AND status IN ('queued','running'))", hID, project, config, trigger, now, hID, project, config, hID)
 	if err != nil {
 		return 0, errors.New("could not queue update; another update may already be pending")
 	}
@@ -141,7 +141,7 @@ func (m Manager) runNext(ctx context.Context) error {
 	}
 	status, message := "success", "Update completed"
 	h, err := m.Store.ByID(ctx, hostID)
-	var c hosts.ComposeContext
+	var c operationConfig
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &c)
 	}
@@ -151,10 +151,16 @@ func (m Manager) runNext(ctx context.Context) error {
 		if authErr != nil {
 			err = authErr
 		} else {
-			err = hosts.Update(ctx, h, auth, project, c, func(stage hosts.UpdateStage) {
+			progress := func(stage hosts.UpdateStage) {
 				steps = startStep(steps, stage.Label, stage.Command, time.Now().Unix())
 				_, _ = m.Store.DB.ExecContext(ctx, "UPDATE update_jobs SET message=?,steps=? WHERE id=?", stage.Label, encodeSteps(steps), id)
-			})
+			}
+			if c.Operation != nil {
+				message = "Operation completed: " + c.Operation.Action
+				err = hosts.Operate(ctx, h, auth, project, c.ComposeContext, *c.Operation, progress)
+			} else {
+				err = hosts.Update(ctx, h, auth, project, c.ComposeContext, progress)
+			}
 		}
 	}
 	if err != nil {
