@@ -77,6 +77,8 @@ func (f *setupFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply([]Node{{Name: "fixture", Status: "online"}, {Name: "offline", Status: "offline"}})
 		case "/nodes/fixture/lxc":
 			reply([]LXC{{VMID: 100, Name: "test-lxc", Status: "running"}, {VMID: 105, Name: "second-lxc", Status: "stopped"}})
+		case "/nodes/fixture/lxc/100/interfaces":
+			reply([]map[string]any{{"name": "eth0", "inet": "10.10.10.100/24"}, {"name": "tailscale0", "ip-addresses": []map[string]string{{"ip-address": "100.106.25.100"}}}})
 		default:
 			reject(404, "unrecognized read")
 		}

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import mark from '../../assets/branding/proxbottom-mark.svg'
 import brand from '../../assets/branding/proxbottom-brand.png'
 import { ProxmoxPanel } from './Proxmox'
+import { DockerHosts,GuestConnection,useDiscoveredHosts,guestPath,type Guest } from './DiscoveredHosts'
 import { FileEditor } from './FileEditor'
 import { Activity } from './Activity'
 import { AddHost, Configure, UpdateDialog, ScheduleDialog, PublicKeyDialog, Modal } from './Dialogs'
 import { request, message, hostPath, formatTime, formatSchedule, type Api, type Host, type Inventory, type Stack, type Container, type Job, type Schedule } from './api'
 
-type Dialog = {type:'host'}|{type:'configure';stack?:Stack}|{type:'update'|'schedule'|'files';stack:Stack}|{type:'key';initial:string}|{type:'remove'}
+type Dialog = {type:'host';guest?:Guest}|{type:'configure';stack?:Stack}|{type:'update'|'schedule'|'files';stack:Stack}|{type:'key';initial:string}|{type:'remove'}
 
 function Containers({items}:{items:Container[]}){
  return <div className="container-table"><table><thead><tr><th>Containers ({items.length})</th><th>Image</th><th>Status</th></tr></thead><tbody>{items.map(c=><tr key={c.id}><td><span className={'state-dot '+(c.state==='running'&&c.health!=='unhealthy'?'good':'attention')}/>{c.name}</td><td className="image-cell">{c.image}</td><td><span className={'state '+(c.state==='running'&&c.health!=='unhealthy'?'good':'attention')}>{c.health||c.state}</span></td></tr>)}</tbody></table>{items.length===0&&<p className="muted small table-empty">No matching containers.</p>}</div>
@@ -30,34 +31,59 @@ export function App(){
  const [view,setView]=useState<'docker'|'proxmox'>('docker')
  const [token,setToken]=useState(()=>sessionStorage.getItem('proxbottom-session')||'')
  const [all,setAll]=useState<Host[]>([]),[selected,setSelected]=useState(''),[inventory,setInventory]=useState<Inventory|null>(null),[jobs,setJobs]=useState<Job[]>([]),[schedules,setSchedules]=useState<Schedule[]>([])
+ const [pending,setPending]=useState(''),[linkBusy,setLinkBusy]=useState(false),[linkError,setLinkError]=useState('')
  const [dialog,setDialog]=useState<Dialog|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[removeBusy,setRemoveBusy]=useState(false)
  const signIn=(t:string)=>{sessionStorage.setItem('proxbottom-session',t);setToken(t)}
- const logoutLocal=useCallback(()=>{sessionStorage.removeItem('proxbottom-session');setToken('');setAll([]);setSelected('');setInventory(null);setDialog(null);setError('');setNotice('')},[])
+ const logoutLocal=useCallback(()=>{sessionStorage.removeItem('proxbottom-session');setToken('');setAll([]);setSelected('');setPending('');setLinkError('');setInventory(null);setDialog(null);setError('');setNotice('')},[])
  const api:Api=useCallback(async<T,>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>=>{try{return await request<T>(path,token,method,body,signal)}catch(e){if(message(e)==='Sign in required')logoutLocal();throw e}},[token,logoutLocal])
+ const discovery=useDiscoveredHosts(api,!!token&&view==='docker')
+ const allGuests=discovery.groups.flatMap(g=>g.guests)
+ const pendingGuest=allGuests.find(g=>g.key===pending)
  const loadHosts=useCallback(async()=>{try{const data=await api<Host[]>('/api/hosts');setAll(data);setSelected(old=>data.some(h=>h.name===old)?old:data[0]?.name||'')}catch(e){setError(message(e))}},[api])
  const loadActivity=useCallback(async()=>{try{const [j,s]=await Promise.all([api<Job[]>('/api/jobs'),api<Schedule[]>('/api/schedules')]);setJobs(j);setSchedules(s)}catch(e){setError(message(e))}},[api])
  const refreshInventory=useCallback(async(name:string,signal?:AbortSignal)=>{if(!name)return;setLoading(true);setError('');try{const data=await api<Inventory>(hostPath(name)+'/inventory','GET',undefined,signal);if(!signal?.aborted)setInventory(data)}catch(e){if(!signal?.aborted)setError(message(e))}finally{if(!signal?.aborted)setLoading(false)}},[api])
  useEffect(()=>{if(!token)return;void loadHosts();void loadActivity();const timer=window.setInterval(()=>void loadActivity(),3000);return()=>window.clearInterval(timer)},[token,loadHosts,loadActivity])
- useEffect(()=>{setInventory(null);setError('');setNotice('');if(!token||!selected)return;const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()},[selected,token,refreshInventory])
+ useEffect(()=>{setInventory(null);setError('');setNotice('');if(!token||!selected||pending){setLoading(false);return}const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()},[selected,token,pending,refreshInventory])
  const latestFinished=jobs.find(j=>j.host===selected&&j.finished_at)?.finished_at
- useEffect(()=>{if(token&&selected&&latestFinished){const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()}},[latestFinished,token,selected,refreshInventory])
+ useEffect(()=>{if(token&&selected&&latestFinished&&!pending){const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()}},[latestFinished,token,selected,pending,refreshInventory])
  const close=()=>setDialog(null)
  const afterChange=(text:string,refresh=false)=>{close();setNotice(text);void loadActivity();if(refresh)void refreshInventory(selected)}
- const host=all.find(h=>h.name===selected)
- const chooseHost=(name:string)=>{setSelected(name);setDialog(null)}
+ const host=pendingGuest?undefined:all.find(h=>h.name===selected)
+ const chooseHost=(name:string)=>{setSelected(name);setPending('');setLinkError('');setDialog(null)}
+ const chooseGuest=(g:Guest)=>{setPending(g.key);setSelected('');setLoading(false);setError('');setNotice('');setLinkError('');setDialog(null)}
+ const linkGuest=async(g:Guest,name:string)=>{
+  setLinkBusy(true);setLinkError('')
+  try{await api(guestPath(g)+'/link','PUT',{ssh_host:name});chooseHost(name);void discovery.refresh()}
+  catch(e){setLinkError(message(e))}
+  finally{setLinkBusy(false)}
+ }
+ const guestName=(g:Guest)=>{
+  if(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(g.name)&&!all.some(h=>h.name===g.name))return g.name
+  const alternative=g.server.slice(0,45)+'-'+g.vmid
+  return all.some(h=>h.name===alternative)?'':alternative
+ }
+ useEffect(()=>{
+  if(!discovery.loading&&view==='docker'&&pending&&!pendingGuest)setPending('')
+ },[discovery.loading,view,pending,pendingGuest])
+
  if(!token)return <Login onLogin={signIn}/>
  return <div className="app-shell"><header className="top-bar"><div className="wordmark"><img src={mark} alt=""/><div className="wordmark-text"><span>Prox<span>Bottom</span></span><small>A dependable bottom for your homelab.</small></div></div><div className="top-actions"><button className="secondary" aria-pressed={view==='docker'} onClick={()=>setView('docker')}>Docker</button><button className="secondary" aria-pressed={view==='proxmox'} onClick={()=>setView('proxmox')}>Proxmox</button>{view==='docker'&&<button className="secondary accent" onClick={()=>setDialog({type:'host'})}>＋ Add host</button>}<button className="text-button" onClick={()=>{void api('/api/logout','POST').catch(()=>{});logoutLocal()}}>Sign out</button></div></header>
- {view==='proxmox'?<ProxmoxPanel api={api} dockerHosts={all} openDocker={name=>{chooseHost(name);setView('docker')}}/>:<div className="workspace"><aside className="hosts"><div className="rail-title"><h2>Hosts</h2><button className="secondary small" onClick={()=>{void loadHosts();void refreshInventory(selected);void loadActivity()}} disabled={loading}>↻ Refresh</button></div><nav aria-label="Hosts">{all.map(h=><button key={h.name} className={'host-link '+(h.name===selected?'selected':'')} onClick={()=>chooseHost(h.name)}><span>{h.name}</span><small>{h.address}</small></button>)}</nav>{all.length===0&&<p className="muted small no-hosts">No hosts added yet.</p>}</aside>
- <main className="main-content"><div className="main-heading"><div><h1>Stacks</h1>{host&&<p className="muted small">{host.name} · {host.address}:{host.port}{loading?' · Discovering…':inventory?' · '+new Date(inventory.discovered_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}</p>}</div>{host&&<div className="heading-actions"><button className="secondary" onClick={()=>setDialog({type:'configure'})}>＋ Register stack</button>{host.auth==='key'&&<button className="secondary" onClick={()=>setDialog({type:'key',initial:''})}>Public key</button>}<button className="text-button muted" onClick={()=>setDialog({type:'remove'})}>Remove host</button></div>}</div>
- {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
- {!host?<div className="empty"><img src={mark} alt=""/><h2>Add your first host</h2><p>Connect over SSH. ProxBottom will discover its existing Compose stacks.</p><button className="primary" onClick={()=>setDialog({type:'host'})}>＋ Add host</button></div>:inventory?.host===selected?<>{inventory.stacks.length===0&&<section className="empty compact"><h2>No Compose stacks found</h2><p>Register the Compose path manually if needed.</p><button className="secondary" onClick={()=>setDialog({type:'configure'})}>Register stack</button></section>}{inventory.stacks.map(stack=><StackCard key={selected+'/'+stack.project} stack={stack} schedule={schedules.find(s=>s.host===selected&&s.project===stack.project)} job={jobs.find(j=>j.host===selected&&j.project===stack.project)} open={setDialog}/>)}{inventory.standalone.length>0&&<section className="stack"><h2 className="section-heading">Standalone containers</h2><p className="muted small">Not managed by Compose. Updates are unavailable.</p><Containers items={inventory.standalone}/></section>}</>:loading?<p className="muted">Discovering stacks…</p>:<button className="secondary" onClick={()=>void refreshInventory(selected)}>Retry discovery</button>}
+ {view==='proxmox'?<ProxmoxPanel api={api} dockerHosts={all} openDocker={name=>{chooseHost(name);setView('docker')}}/>:<div className="workspace"><aside className="hosts"><div className="rail-title"><h2>Hosts</h2><button className="secondary small" onClick={()=>{void loadHosts();void discovery.refresh();if(host)void refreshInventory(selected);void loadActivity()}} disabled={loading||discovery.loading}>↻ Refresh</button></div><DockerHosts hosts={all} groups={discovery.groups} selected={pendingGuest?'':selected} pending={pending} chooseHost={chooseHost} chooseGuest={chooseGuest}/>{discovery.loading&&<p className="muted small no-hosts">Discovering LXCs…</p>}{discovery.error&&<p className="muted small no-hosts" role="alert">Proxmox discovery unavailable</p>}{!discovery.loading&&!discovery.groups.length&&all.length===0&&<p className="muted small no-hosts">No hosts added yet.</p>}</aside>
+ <main className="main-content"><div className="main-heading"><div><h1>{pendingGuest?pendingGuest.name:'Stacks'}</h1>{pendingGuest&&<p className="muted small">{pendingGuest.server} · {pendingGuest.node} · LXC {pendingGuest.vmid} · {pendingGuest.status}</p>}{host&&<p className="muted small">{host.name} · {host.address}:{host.port}{loading?' · Discovering…':inventory?' · '+new Date(inventory.discovered_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}</p>}</div>{host&&<div className="heading-actions"><button className="secondary" onClick={()=>setDialog({type:'configure'})}>＋ Register stack</button>{host.auth==='key'&&<button className="secondary" onClick={()=>setDialog({type:'key',initial:''})}>Public key</button>}<button className="text-button muted" onClick={()=>setDialog({type:'remove'})}>Remove host</button></div>}</div>
+ {!pendingGuest&&error&&<p className="error" role="alert">{error}</p>}{!pendingGuest&&notice&&<p className="success" role="status">{notice}</p>}
+ {pendingGuest&&linkError&&<p className="error" role="alert">{linkError}</p>}
+ {pendingGuest?<GuestConnection key={pendingGuest.key} guest={pendingGuest} busy={linkBusy} hosts={all.filter(h=>!allGuests.some(g=>g.dockerHost===h.name))} connect={()=>setDialog({type:'host',guest:pendingGuest})} link={name=>void linkGuest(pendingGuest,name)}/>:!host?<div className="empty"><img src={mark} alt=""/><h2>{allGuests.length?'Select an LXC':'Add your first host'}</h2><p>{allGuests.length?'Choose a discovered LXC in the sidebar to connect Docker.':'Connect over SSH. ProxBottom will discover its existing Compose stacks.'}</p><button className="primary" onClick={()=>setDialog({type:'host'})}>＋ Add host</button></div>:inventory?.host===selected?<>{inventory.stacks.length===0&&<section className="empty compact"><h2>No Compose stacks found</h2><p>Register the Compose path manually if needed.</p><button className="secondary" onClick={()=>setDialog({type:'configure'})}>Register stack</button></section>}{inventory.stacks.map(stack=><StackCard key={selected+'/'+stack.project} stack={stack} schedule={schedules.find(s=>s.host===selected&&s.project===stack.project)} job={jobs.find(j=>j.host===selected&&j.project===stack.project)} open={setDialog}/>)}{inventory.standalone.length>0&&<section className="stack"><h2 className="section-heading">Standalone containers</h2><p className="muted small">Not managed by Compose. Updates are unavailable.</p><Containers items={inventory.standalone}/></section>}</>:loading?<p className="muted">Discovering stacks…</p>:<button className="secondary" onClick={()=>void refreshInventory(selected)}>Retry discovery</button>}
  <Activity jobs={jobs}/></main></div>}
- {dialog?.type==='host'&&<AddHost api={api} close={close} added={(h,key)=>{setAll(prev=>[...prev,h]);setSelected(h.name);if(key)setDialog({type:'key',initial:key});else close();void loadHosts()}}/>}
+ {dialog?.type==='host'&&<AddHost api={api} close={close} initialName={dialog.guest?guestName(dialog.guest):''} addressLookup={dialog.guest?guestPath(dialog.guest)+'/addresses':undefined} added={(h,key)=>{
+  const guest=dialog.guest
+  setAll(prev=>[...prev,h]);setSelected(h.name);setPending('');if(key)setDialog({type:'key',initial:key});else close();void loadHosts()
+  if(guest)void api(guestPath(guest)+'/link','PUT',{ssh_host:h.name}).then(()=>discovery.refresh()).catch(e=>setError('Docker host was added but could not be linked to LXC: '+message(e)))
+ }}/>}
  {dialog?.type==='configure'&&<Configure api={api} host={selected} stack={dialog.stack} close={close} saved={()=>afterChange('Compose configuration saved.',true)}/>}
  {dialog?.type==='files'&&<FileEditor api={api} host={selected} stack={dialog.stack} close={close} scheduleActive={schedules.some(s=>s.host===selected)}/>}
  {dialog?.type==='update'&&<UpdateDialog api={api} host={selected} stack={dialog.stack} close={close} saved={()=>afterChange('Update queued. Follow progress in Activity.')}/>}
  {dialog?.type==='schedule'&&<ScheduleDialog api={api} host={selected} stack={dialog.stack} schedule={schedules.find(s=>s.host===selected&&s.project===dialog.stack.project)} close={close} saved={()=>afterChange('Schedule saved.')}/>}
  {dialog?.type==='key'&&<PublicKeyDialog api={api} host={selected} initial={dialog.initial} close={()=>{close();void refreshInventory(selected)}}/>}
- {dialog?.type==='remove'&&<Modal title={'Remove '+selected+'?'} close={close}><div className="form"><p>Removes its local credential and configuration only. It does not change any remote containers. Hosts with update history cannot be removed in this preview.</p><footer><button className="secondary" onClick={close}>Cancel</button><button className="primary" disabled={removeBusy} onClick={async()=>{setRemoveBusy(true);try{await api(hostPath(selected),'DELETE');close();setInventory(null);await loadHosts()}catch(e){close();setError(message(e))}finally{setRemoveBusy(false)}}}>Remove host</button></footer></div></Modal>}
+ {dialog?.type==='remove'&&<Modal title={'Remove '+selected+'?'} close={close}><div className="form"><p>Removes its local credential and configuration only. It does not change any remote containers. Hosts with update history cannot be removed in this preview.</p><footer><button className="secondary" onClick={close}>Cancel</button><button className="primary" disabled={removeBusy} onClick={async()=>{setRemoveBusy(true);try{await api(hostPath(selected),'DELETE');close();setInventory(null);await loadHosts();void discovery.refresh()}catch(e){close();setError(message(e))}finally{setRemoveBusy(false)}}}>Remove host</button></footer></div></Modal>}
  </div>
 }

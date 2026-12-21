@@ -7,16 +7,28 @@ export function Modal({title,close,children,wide=false}:{title:string;close:()=>
  return <dialog ref={ref} onCancel={e=>{e.preventDefault();close()}} className={wide?'modal modal-wide':'modal'}><header><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="Close dialog">×</button></header>{children}</dialog>
 }
 function Feedback({error}:{error:string}){return error?<p role="alert" className="error">{error}</p>:null}
-export function AddHost({api,close,added}:{api:Api;close:()=>void;added:(host:Host,key:string)=>void}){
- const [name,setName]=useState(''),[address,setAddress]=useState(''),[port,setPort]=useState(22),[username,setUsername]=useState('root')
+export function AddHost({api,close,added,initialName='',addressLookup}:{api:Api;close:()=>void;added:(host:Host,key:string)=>void;initialName?:string;addressLookup?:string}){
+ const [name,setName]=useState(initialName),[address,setAddress]=useState(''),[port,setPort]=useState(22),[username,setUsername]=useState('root')
  const [auth,setAuth]=useState<Host['auth']>('password'),[password,setPassword]=useState(''),[fingerprint,setFingerprint]=useState(''),[verified,setVerified]=useState(false)
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[observed,setObserved]=useState('')
+ const [addresses,setAddresses]=useState<{interface:string;address:string}[]>([]),[addressLoading,setAddressLoading]=useState(!!addressLookup)
+ useEffect(()=>{
+  if(!addressLookup)return
+  const ctrl=new AbortController()
+  api<{interface:string;address:string}[]>(addressLookup,'GET',undefined,ctrl.signal).then(rows=>{
+   if(ctrl.signal.aborted)return
+   setAddresses(rows)
+   if(rows.length===1)setAddress(old=>old||rows[0].address)
+  }).catch(()=>{}).finally(()=>{if(!ctrl.signal.aborted)setAddressLoading(false)})
+  return()=>ctrl.abort()
+ },[api,addressLookup])
  const resetPin=()=>{setFingerprint('');setVerified(false);setObserved('')}
  const probe=async()=>{setBusy(true);setError('');try{const result=await api<{fingerprint:string;key_type:string}>('/api/hosts/probe','POST',{address,port});setFingerprint(result.fingerprint);setObserved(result.key_type);setVerified(false)}catch(e){setError(message(e))}finally{setBusy(false)}}
  const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');const host:Host={name,address,port,username,auth,fingerprint};try{const result=await api<{public_key:string}>('/api/hosts','POST',{...host,password:auth==='password'?password:'',verified});setPassword('');added(host,result.public_key)}catch(e){setError(message(e))}finally{setBusy(false)}}
- return <Modal title="Add host" close={close}><form onSubmit={submit} className="form">
+ return <Modal title={addressLookup?"Connect Docker to LXC":"Add host"} close={()=>{if(!busy)close()}}><form onSubmit={submit} className="form">
   <label>Host name<input required autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="docker-host" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,62}"/></label>
   <div className="field-pair"><label>SSH address<input required value={address} onChange={e=>{setAddress(e.target.value);resetPin()}} placeholder="Host name or IP"/></label><label>Port<input required type="number" min="1" max="65535" value={port} onChange={e=>{setPort(Number(e.target.value));resetPin()}}/></label></div>
+  {addressLookup&&(addressLoading?<p className="muted small">Looking up LXC addresses…</p>:addresses.length>0?<label>Discovered addresses<select value={addresses.some(a=>a.address===address)?address:''} onChange={e=>{if(e.target.value){setAddress(e.target.value);resetPin()}}}><option value="">Choose an IP or enter your own</option>{addresses.map(a=><option key={a.address} value={a.address}>{a.address} ({a.interface})</option>)}</select></label>:<p className="muted small">No live address reported; enter the LXC address manually.</p>)}
   <label>SSH username<input required value={username} onChange={e=>setUsername(e.target.value)} autoComplete="off"/></label>
   <label>Authentication<select value={auth} onChange={e=>{setAuth(e.target.value as Host['auth']);setPassword('')}}><option value="password">Password</option><option value="key">Generate SSH key</option></select></label>
   {auth==='password'&&<label>SSH password<input required type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password"/></label>}

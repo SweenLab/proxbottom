@@ -140,6 +140,19 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 		}
 		writeJSON(w, 200, inv)
 	}))
+	register("GET /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/addresses", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil {
+			fail(w, 400, "invalid LXC ID")
+			return
+		}
+		addresses, err := c.Addresses(r.Context(), r.PathValue("node"), vmid)
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, addresses)
+	}))
 	register("POST /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/action", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
 		var in struct {
 			Action    string `json:"action"`

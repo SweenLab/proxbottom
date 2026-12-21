@@ -139,7 +139,7 @@ Use HTTPS to reach ProxBottom, especially when entering an administrative login;
 
 Start, shutdown, and restart are confirmed actions, and the UI polls the returned Proxmox task status. There is no forced shutdown, host reboot, deletion, or advanced configuration. Proxmox itself retains the full task history; the preview displays the most recent task in the current view. Avoid overlapping LXC power operations and Compose updates, including scheduled updates.
 
-For each discovered LXC, select its independently enrolled Docker connection from the dropdown; the association is saved. Use **Manage Docker** to open its Compose workload view. Linking is explicit rather than assuming matching hostnames are identical.
+The **Docker** sidebar automatically imports the visible LXCs whenever you open or refresh the Docker tab. LXCs are grouped by their Proxmox connection, and standalone Docker hosts remain available. Pick an unconnected LXC to connect Docker directly (with live IP suggestions from the Proxmox API when available) or link an existing Docker host. Successful setup saves the association; no Proxmox SSH, guest agents, or guessed credentials are used. A Docker SSH connection is still required for Compose management. Guest discovery alone does not verify that Docker is installed. The **Proxmox** tab retains LXC power controls and the explicit Docker-link dropdown.
 
 ## Security and persistence
 
