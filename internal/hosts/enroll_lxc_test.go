@@ -163,4 +163,41 @@ func TestEnrollDiscoveredLXC(t *testing.T) {
 	if commands.Load() != 3 {
 		t.Fatalf("unexpected number of Docker reads: %d", commands.Load())
 	}
+	// A completely different SSH endpoint and password must enroll without
+	// changing the first guest's saved credentials.
+	secondPassword := []byte("different-fixture-password")
+	secondSSH, _, secondCommands := sshFixture(t, randomSigner(t), nil, secondPassword, func(command string) ([]byte, error) {
+		if command != listCommand {
+			return nil, errors.New("unexpected command")
+		}
+		return nil, nil
+	})
+	second.Port = secondSSH.Port
+	second.Fingerprint = secondSSH.Fingerprint
+	if _, err = s.enrollDiscoveredLXC(ctx, "pve", "node", 101, second, password, discover); err == nil {
+		t.Fatal("first guest's password accepted on second guest")
+	}
+	check(1)
+	if _, err = s.enrollDiscoveredLXC(ctx, "pve", "node", 101, second, secondPassword, discover); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	stored, err = s.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range stored {
+		want := password
+		if item.Name == "second" {
+			want = secondPassword
+		}
+		secret, err := s.readSecret(item)
+		if err != nil || !bytes.Equal(secret, want) {
+			t.Fatalf("wrong credential for %s", item.Name)
+		}
+		clear(secret)
+	}
+	if secondCommands.Load() != 1 {
+		t.Fatalf("unexpected second guest Docker commands: %d", secondCommands.Load())
+	}
 }

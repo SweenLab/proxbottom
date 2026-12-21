@@ -54,3 +54,5 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .lifecycle-form .field-pair{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}.lifecycle-form .bulk-settings{grid-template-columns:repeat(3,minmax(0,1fr))}.modal-wide .lifecycle-form footer{bottom:0;padding:12px 0;background:#241d27}.lifecycle-form label{min-width:0}@media(max-width:650px){.lifecycle-form .field-pair{grid-template-columns:1fr}.lifecycle-form .bulk-settings{grid-template-columns:repeat(2,minmax(0,1fr))}.lifecycle-form .bulk-settings label:first-child{grid-column:auto}}
 
 .container-filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.container-filters input{min-width:0;flex:1}.text-button{color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}.text-button:hover{text-decoration:underline}.container-logs{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;padding:12px;background:#17131a;border-radius:6px}.form dd{margin:4px 0 12px;overflow-wrap:anywhere}.form dt{color:var(--color-muted)}
+
+.bulk-row .bulk-password{grid-column:1/-1}.bulk-row label{min-width:0}
