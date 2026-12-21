@@ -56,3 +56,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .container-filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.container-filters input{min-width:0;flex:1}.text-button{color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}.text-button:hover{text-decoration:underline}.container-logs{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;padding:12px;background:#17131a;border-radius:6px}.form dd{margin:4px 0 12px;overflow-wrap:anywhere}.form dt{color:var(--color-muted)}
 
 .bulk-row .bulk-password{grid-column:1/-1}.bulk-row label{min-width:0}
+
+/* Direct numeric entry for LXC resource sizes without spinner buttons. */
+input.plain-number[type="number"]{appearance:textfield;-moz-appearance:textfield}
+input.plain-number[type="number"]::-webkit-inner-spin-button,input.plain-number[type="number"]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
