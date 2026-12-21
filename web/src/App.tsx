@@ -5,7 +5,7 @@ import { ProxmoxPanel } from './Proxmox'
 import { FileEditor } from './FileEditor'
 import { Activity } from './Activity'
 import { AddHost, Configure, UpdateDialog, ScheduleDialog, PublicKeyDialog, Modal } from './Dialogs'
-import { request, message, hostPath, formatTime, type Api, type Host, type Inventory, type Stack, type Container, type Job, type Schedule } from './api'
+import { request, message, hostPath, formatTime, formatSchedule, type Api, type Host, type Inventory, type Stack, type Container, type Job, type Schedule } from './api'
 
 type Dialog = {type:'host'}|{type:'configure';stack?:Stack}|{type:'update'|'schedule'|'files';stack:Stack}|{type:'key';initial:string}|{type:'remove'}
 
@@ -17,7 +17,7 @@ function StackCard({stack,schedule,job,open}:{stack:Stack;schedule?:Schedule;job
  const ready=stack.context?.source==='manual'&&stack.context.env_context_known
  const busy=job?.status==='queued'||job?.status==='running'
  return <article className="stack"><div className="stack-head"><button className="stack-title" aria-expanded={expanded} onClick={()=>setExpanded(x=>!x)}><span className={'chevron '+(expanded?'expanded':'')}>›</span><span><strong>{stack.project}</strong><small>{stack.context?.config_files.join(' · ')||'Compose path not detected'}</small></span></button><div className="stack-actions"><button className="secondary" disabled={busy} onClick={()=>open({type:'configure',stack})}>Configure</button><button className="secondary" disabled={!stack.context} title={!stack.context?'Configure the Compose path first':undefined} onClick={()=>open({type:'files',stack})}>Edit files</button><button className="primary" disabled={!ready||busy} title={!ready?'Confirm the Compose configuration first':undefined} onClick={()=>open({type:'update',stack})}>{busy?'Updating…':'Update stack'}</button><button className="pink" disabled={!ready||busy} onClick={()=>open({type:'schedule',stack})}>Schedule</button></div></div>
- <div className="stack-meta"><span>Schedule: {schedule?<><strong>Every {schedule.interval_hours}h</strong><span className="pill">Active</span><small>Next: {formatTime(schedule.next_at)}</small></>:'Off'}</span><span>Last update: {job?<><span className={'job-status '+job.status}>{job.status}</span> {formatTime(job.finished_at||job.created_at)}</>:'Never'}</span></div>
+ <div className="stack-meta"><span>Schedule: {schedule?<><strong>{formatSchedule(schedule)}</strong><span className="pill">Active</span><small>Next: {formatTime(schedule.next_at,schedule.timezone||undefined)}{schedule.timezone&&' ('+schedule.timezone+')'}</small></>:'Off'}</span><span>Last update: {job?<><span className={'job-status '+job.status}>{job.status}</span> {formatTime(job.finished_at||job.created_at)}</>:'Never'}</span></div>
  {!ready&&<p className="notice">{stack.warning||'Confirm the Compose configuration before enabling updates.'}</p>}
  {expanded&&<Containers items={stack.containers}/>}</article>
 }

@@ -44,11 +44,16 @@ func TestScheduleAndQueue(t *testing.T) {
 	if err = m.Store.SetOverride(ctx, h, "demo", c); err != nil {
 		t.Fatal(err)
 	}
-	if err = m.SetSchedule(ctx, h, "demo", 24); err != nil {
+	rule := CalendarRule{Mode: "daily", Times: []string{"12:00"}, Timezone: "UTC"}
+	want, err := rule.nextAfter(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.SetSchedule(ctx, h, "demo", &rule); err != nil {
 		t.Fatal(err)
 	}
 	schedules, err := m.Schedules(ctx)
-	if err != nil || len(schedules) != 1 || schedules[0].Next < time.Now().Unix()+86390 {
+	if err != nil || len(schedules) != 1 || schedules[0].Next != want.Unix() || schedules[0].Mode != "daily" || schedules[0].Timezone != "UTC" {
 		t.Fatalf("bad schedule: %+v %v", schedules, err)
 	}
 	if _, err = m.Queue(ctx, h, "demo"); err != nil {
@@ -100,5 +105,27 @@ func TestScheduleAndQueue(t *testing.T) {
 	schedules, err = m.Schedules(ctx)
 	if err != nil || len(schedules) != 0 {
 		t.Fatalf("context edit didn't disable schedule: %+v %v", schedules, err)
+	}
+	// Existing interval schedules keep their cadence.
+	if _, err = db.Exec("INSERT INTO schedules(host_id,project,interval_hours,next_at) VALUES (?,?,?,?)", h.ID, "demo", 6, future); err != nil {
+		t.Fatal(err)
+	}
+	schedules, err = m.Schedules(ctx)
+	if err != nil || len(schedules) != 1 || schedules[0].Mode != "interval" || schedules[0].Hours != 6 || schedules[0].Next != future {
+		t.Fatalf("legacy schedule changed: %+v %v", schedules, err)
+	}
+	if err = m.tickSchedules(ctx, future); err != nil {
+		t.Fatal(err)
+	}
+	schedules, err = m.Schedules(ctx)
+	if err != nil || len(schedules) != 1 || schedules[0].Next != future+6*3600 {
+		t.Fatalf("legacy interval not advanced: %+v %v", schedules, err)
+	}
+	if err = m.SetSchedule(ctx, h, "demo", nil); err != nil {
+		t.Fatal(err)
+	}
+	schedules, err = m.Schedules(ctx)
+	if err != nil || len(schedules) != 0 {
+		t.Fatalf("schedule not disabled: %+v %v", schedules, err)
 	}
 }

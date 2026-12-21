@@ -114,3 +114,40 @@ func TestMigrateV4PreservesActivity(t *testing.T) {
 		t.Fatalf("previous job lost: %q %q %q %v", steps, message, status, err)
 	}
 }
+
+func TestMigrateV5PreservesSchedules(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "proxbottom.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `
+ DROP TABLE schedules;
+ CREATE TABLE schedules(host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,project TEXT NOT NULL,interval_hours INTEGER NOT NULL CHECK(interval_hours BETWEEN 1 AND 720),next_at INTEGER NOT NULL,PRIMARY KEY(host_id,project));
+ INSERT INTO hosts VALUES ('fixture','fixture','127.0.0.1',22,'tester','fingerprint','password');
+ INSERT INTO schedules VALUES ('fixture','demo',6,12345);
+ UPDATE app_meta SET value='5' WHERE key='schema_version';
+ PRAGMA user_version=5;
+ `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = Ready(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var hours, next int
+	var calendar string
+	err = db.QueryRow("SELECT interval_hours,next_at,calendar FROM schedules WHERE host_id='fixture' AND project='demo'").Scan(&hours, &next, &calendar)
+	if err != nil || hours != 6 || next != 12345 || calendar != "" {
+		t.Fatalf("schedule changed: %d %d %q %v", hours, next, calendar, err)
+	}
+}

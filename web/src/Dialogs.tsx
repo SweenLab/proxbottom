@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
-import { type Api,type Host,type Stack,type Schedule,hostPath,projectPath,message } from './api'
+import { type Api,type Host,type Stack,type Schedule,type CalendarMode,weekdays,hostPath,projectPath,message } from './api'
 
 export function Modal({title,close,children,wide=false}:{title:string;close:()=>void;children:ReactNode;wide?:boolean}){
  const ref=useRef<HTMLDialogElement>(null)
@@ -52,12 +52,32 @@ export function UpdateDialog({api,host,stack,close,saved}:{api:Api;host:string;s
  <Feedback error={error}/><footer><button className="secondary" onClick={close} disabled={busy}>Cancel</button><button className="primary" onClick={run} disabled={busy}>{busy?'Queueing…':'Pull & update'}</button></footer></div></Modal>
 }
 export function ScheduleDialog({api,host,stack,schedule,close,saved}:{api:Api;host:string;stack:Stack;schedule?:Schedule;close:()=>void;saved:()=>void}){
- const [hours,setHours]=useState(schedule?.interval_hours||24),[enabled,setEnabled]=useState(!!schedule),[confirmed,setConfirmed]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false)
- const submit=async(e:FormEvent)=>{e.preventDefault();setBusy(true);try{await api(projectPath(host,stack.project)+'/schedule','PUT',{interval_hours:enabled?hours:0,confirmed});saved()}catch(e){setError(message(e));setBusy(false)}}
+ const [mode,setMode]=useState<CalendarMode>(schedule&&schedule.mode!=='interval'?schedule.mode:'daily')
+ const [enabled,setEnabled]=useState(!!schedule),[confirmed,setConfirmed]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const [timezone,setTimezone]=useState('')
+ const [weeklyDay,setWeeklyDay]=useState(schedule?.mode==='weekly'?schedule.weekdays[0]:1)
+ const [weeklyTime,setWeeklyTime]=useState(schedule?.mode==='weekly'?schedule.times[0]:'03:00')
+ const [days,setDays]=useState<number[]>(schedule?.mode==='specific'?schedule.weekdays:[])
+ const [times,setTimes]=useState<string[]>(schedule?.mode==='daily'||schedule?.mode==='specific'?[...schedule.times]:['03:00'])
+ useEffect(()=>{const controller=new AbortController();api<{timezone:string}>('/api/schedule-timezone','GET',undefined,controller.signal).then(v=>setTimezone(v.timezone)).catch(e=>{if(!controller.signal.aborted)setError(message(e))});return()=>controller.abort()},[api])
+ const duplicateTimes=mode!=='weekly'&&new Set(times).size!==times.length
+ const invalid=mode==='weekly'?!weeklyTime:!times.length||times.some(t=>!t)||duplicateTimes||(mode==='specific'&&!days.length)
+ const submit=async(e:FormEvent)=>{e.preventDefault();if(enabled&&(!confirmed||invalid||!timezone))return;setBusy(true);setError('');try{await api(projectPath(host,stack.project)+'/schedule','PUT',{enabled,mode,weekdays:mode==='weekly'?[weeklyDay]:mode==='specific'?days:[],times:mode==='weekly'?[weeklyTime]:times,confirmed});saved()}catch(e){setError(message(e));setBusy(false)}}
  return <Modal title={'Schedule '+stack.project} close={close}><form className="form" onSubmit={submit}>
  <label className="check"><input type="checkbox" checked={enabled} onChange={e=>{setEnabled(e.target.checked);setConfirmed(false)}}/>Enable automatic updates</label>
- {enabled&&<><label>Update every (hours)<input type="number" required min={1} max={720} value={hours} onChange={e=>{setHours(Number(e.target.value));setConfirmed(false)}}/></label><p className="muted small">First run is {hours} hours after saving, then once each interval. ProxBottom must be running.</p><label className="check"><input type="checkbox" checked={confirmed} required onChange={e=>setConfirmed(e.target.checked)}/>I authorize unattended pulls and updates for this stack, including possible service interruptions.</label></>}
- <Feedback error={error}/><footer><button className="secondary" type="button" onClick={close}>Cancel</button><button className="primary" disabled={busy||(enabled&&!confirmed)}>{busy?'Saving…':'Save schedule'}</button></footer></form></Modal>
+ {enabled&&<>
+ {schedule?.mode==='interval'&&<p className="warning">Current schedule: every {schedule.interval_hours} hours. Saving replaces it; cancel to keep it.</p>}
+ {schedule?.timezone&&timezone&&schedule.timezone!==timezone&&<p className="warning">Current schedule uses {schedule.timezone}. Saving will use {timezone}.</p>}
+ <label>Frequency<select value={mode} onChange={e=>{setMode(e.target.value as CalendarMode);setConfirmed(false)}}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="specific">Specific days</option></select></label>
+ {mode==='weekly'?<><label>Day of the week<select value={weeklyDay} onChange={e=>{setWeeklyDay(Number(e.target.value));setConfirmed(false)}}>{weekdays.map((day,i)=><option key={day} value={i}>{day}</option>)}</select></label><label>Update time<input type="time" step={60} required value={weeklyTime} onChange={e=>{setWeeklyTime(e.target.value);setConfirmed(false)}}/></label></>:<>
+ {mode==='specific'&&<fieldset className="schedule-fieldset"><legend>Days of the week</legend><div className="schedule-days">{weekdays.map((day,i)=><button className="secondary" type="button" key={day} aria-label={day} aria-pressed={days.includes(i)} onClick={()=>{setDays(old=>old.includes(i)?old.filter(d=>d!==i):[...old,i]);setConfirmed(false)}}>{day.slice(0,3)}</button>)}</div></fieldset>}
+ <fieldset className="schedule-fieldset"><legend>Update times</legend>{mode==='specific'&&<p className="muted small">These times apply on every selected day.</p>}
+ {times.map((time,i)=><div className="schedule-time" key={i}><input aria-label={'Update time '+(i+1)} type="time" step={60} required value={time} onChange={e=>{setTimes(old=>old.map((t,j)=>j===i?e.target.value:t));setConfirmed(false)}}/>{times.length>1&&<button className="secondary" type="button" aria-label={'Remove time '+(i+1)} onClick={()=>{setTimes(old=>old.filter((_,j)=>j!==i));setConfirmed(false)}}>×</button>}</div>)}
+ <button className="secondary schedule-add-time" type="button" disabled={times.length>=1440} onClick={()=>{setTimes(old=>[...old,'']);setConfirmed(false)}}>＋ Add time</button>
+ {duplicateTimes&&<p className="error" role="alert">Choose different update times.</p>}</fieldset></>}
+ <p className="muted small">Timezone: {timezone||'Loading…'}. ProxBottom must be running.</p>
+ <label className="check"><input type="checkbox" checked={confirmed} required onChange={e=>setConfirmed(e.target.checked)}/>I authorize unattended pulls and updates for this stack, including possible service interruptions.</label></>}
+ <Feedback error={error}/><footer><button className="secondary" type="button" onClick={close}>Cancel</button><button className="primary" disabled={busy||(enabled&&(!confirmed||invalid||!timezone))}>{busy?'Saving…':'Save schedule'}</button></footer></form></Modal>
 }
 export function PublicKeyDialog({api,host,initial,close}:{api:Api;host:string;initial:string;close:()=>void}){
  const [key,setKey]=useState(initial),[error,setError]=useState(''),[copied,setCopied]=useState(false)

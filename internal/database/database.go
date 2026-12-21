@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 // Open creates or opens the database and applies the supported schema.
 // Future schema changes must be explicit, transactional migrations.
@@ -171,6 +171,30 @@ func initialize(ctx context.Context, db *sql.DB) error {
 			PRAGMA user_version=5;
 		`); err != nil {
 			return fmt.Errorf("migrate update activity steps: %w", err)
+		}
+	}
+	if version == 4 {
+		version = 5
+	}
+	if version == 5 {
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TABLE schedules_v6 (
+				host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+				project TEXT NOT NULL,
+				interval_hours INTEGER NOT NULL DEFAULT 0,
+				next_at INTEGER NOT NULL,
+				calendar TEXT NOT NULL DEFAULT '',
+				CHECK ((calendar='' AND interval_hours BETWEEN 1 AND 720) OR (calendar!='' AND interval_hours=0)),
+				PRIMARY KEY(host_id,project)
+			);
+			INSERT INTO schedules_v6(host_id,project,interval_hours,next_at)
+			SELECT host_id,project,interval_hours,next_at FROM schedules;
+			DROP TABLE schedules;
+			ALTER TABLE schedules_v6 RENAME TO schedules;
+			UPDATE app_meta SET value='6' WHERE key='schema_version';
+			PRAGMA user_version=6;
+		`); err != nil {
+			return fmt.Errorf("migrate calendar schedules: %w", err)
 		}
 	}
 	return tx.Commit()

@@ -71,7 +71,11 @@ func run() error {
 	if minimum := server.MinAdminPasswordLength(allowShort); len(password) < minimum {
 		slog.Warn("Management disabled: admin password is too short", "minimum_characters", minimum)
 	}
-	m := manager.Manager{Store: hosts.Store{DB: db, DataDir: dataDir}}
+	scheduleLocation, err := time.LoadLocation(env("TZ", "UTC"))
+	if err != nil {
+		return fmt.Errorf("invalid TZ for scheduling: %w", err)
+	}
+	m := manager.Manager{Store: hosts.Store{DB: db, DataDir: dataDir}, ScheduleLocation: scheduleLocation}
 	if err := m.Recover(ctx); err != nil {
 		return err
 	}

@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-type Manager struct{ Store hosts.Store }
+type Manager struct {
+	Store            hosts.Store
+	ScheduleLocation *time.Location
+}
 type Job struct {
 	ID       int64     `json:"id"`
 	Host     string    `json:"host"`
@@ -51,13 +54,6 @@ func encodeSteps(steps []JobStep) string {
 	return string(raw)
 }
 
-type Schedule struct {
-	Host    string `json:"host"`
-	Project string `json:"project"`
-	Hours   int    `json:"interval_hours"`
-	Next    int64  `json:"next_at"`
-}
-
 func (m Manager) approved(ctx context.Context, h hosts.Host, project string) (hosts.ComposeContext, error) {
 	entries, err := m.Store.Overrides(ctx, h)
 	if err != nil {
@@ -92,47 +88,6 @@ func (m Manager) Queue(ctx context.Context, h hosts.Host, project string) (int64
 	}
 	return enqueue(ctx, m.Store.DB, h.ID, project, string(raw), "manual", time.Now().Unix())
 }
-func (m Manager) SetSchedule(ctx context.Context, h hosts.Host, project string, hours int) error {
-	if hours == 0 {
-		_, err := m.Store.DB.ExecContext(ctx, "DELETE FROM schedules WHERE host_id=? AND project=?", h.ID, project)
-		return err
-	}
-	if hours < 1 || hours > 720 {
-		return errors.New("interval must be 1–720 hours")
-	}
-	c, err := m.approved(ctx, h, project)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	r, err := m.Store.DB.ExecContext(ctx, "INSERT INTO schedules(host_id,project,interval_hours,next_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM compose_overrides WHERE host_id=? AND project=? AND config=?) ON CONFLICT(host_id,project) DO UPDATE SET interval_hours=excluded.interval_hours,next_at=excluded.next_at", h.ID, project, hours, time.Now().Add(time.Duration(hours)*time.Hour).Unix(), h.ID, project, string(raw))
-	if err != nil {
-		return err
-	}
-	if n, err := r.RowsAffected(); err != nil || n != 1 {
-		return errors.New("Compose context changed; review it and retry")
-	}
-	return nil
-}
-func (m Manager) Schedules(ctx context.Context) ([]Schedule, error) {
-	rows, err := m.Store.DB.QueryContext(ctx, "SELECT h.name,s.project,s.interval_hours,s.next_at FROM schedules s JOIN hosts h ON h.id=s.host_id ORDER BY h.name,s.project")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Schedule{}
-	for rows.Next() {
-		var s Schedule
-		if err := rows.Scan(&s.Host, &s.Project, &s.Hours, &s.Next); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
 func (m Manager) Jobs(ctx context.Context) ([]Job, error) {
 	rows, err := m.Store.DB.QueryContext(ctx, "SELECT j.id,h.name,j.project,j.trigger,j.status,j.message,j.created_at,j.started_at,j.finished_at,j.steps FROM update_jobs j JOIN hosts h ON h.id=j.host_id ORDER BY j.id DESC LIMIT 100")
 	if err != nil {
@@ -164,56 +119,6 @@ func (m Manager) Recover(ctx context.Context) error {
 	return err
 }
 
-// tickSchedules is transactional: enqueue at most once per elapsed interval;
-// no catch-up burst after downtime. Invalid config disables the schedule.
-func (m Manager) tickSchedules(ctx context.Context, now int64) error {
-	tx, err := m.Store.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT s.host_id,s.project,s.interval_hours,COALESCE(o.config,'') FROM schedules s LEFT JOIN compose_overrides o ON o.host_id=s.host_id AND o.project=s.project WHERE s.next_at<=?", now)
-	if err != nil {
-		return err
-	}
-	type due struct {
-		id, project, raw string
-		hours            int
-	}
-	var all []due
-	for rows.Next() {
-		var s due
-		if err := rows.Scan(&s.id, &s.project, &s.hours, &s.raw); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, s)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, s := range all {
-		var c hosts.ComposeContext
-		if json.Unmarshal([]byte(s.raw), &c) != nil || !c.Valid() || !c.EnvContextKnown || c.Source != "manual" {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM schedules WHERE host_id=? AND project=?", s.id, s.project); err != nil {
-				return err
-			}
-			continue
-		}
-		// If an update is already pending, skip this interval, rather than stack requests.
-		_, err := tx.ExecContext(ctx, `INSERT INTO update_jobs(host_id,project,config,trigger,status,created_at)
-    SELECT ?,?,?,'scheduled','queued',? WHERE NOT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=? AND project=? AND status IN ('queued','running'))`, s.id, s.project, s.raw, now, s.id, s.project)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE schedules SET next_at=? WHERE host_id=? AND project=?", now+int64(s.hours)*3600, s.id, s.project); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
 func (m Manager) runNext(ctx context.Context) error {
 	var id int64
 	var hostID, project, raw string

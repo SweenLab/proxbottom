@@ -272,22 +272,36 @@ func registerManagement(mux *http.ServeMux, m manager.Manager, password string, 
 	}))
 	register("PUT /api/hosts/{name}/projects/{project}/schedule", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
 		var in struct {
-			Hours     int  `json:"interval_hours"`
-			Confirmed bool `json:"confirmed"`
+			Enabled   *bool    `json:"enabled"`
+			Mode      string   `json:"mode"`
+			Weekdays  []int    `json:"weekdays"`
+			Times     []string `json:"times"`
+			Confirmed bool     `json:"confirmed"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		if in.Hours != 0 && !in.Confirmed {
-			fail(w, 400, "Confirm scheduled updates first")
+		if in.Enabled == nil {
+			fail(w, 400, "Choose whether to enable the calendar schedule; refresh the page if needed")
 			return
 		}
-		if err := m.SetSchedule(r.Context(), h, r.PathValue("project"), in.Hours); err != nil {
+		var rule *manager.CalendarRule
+		if *in.Enabled {
+			if !in.Confirmed {
+				fail(w, 400, "Confirm scheduled updates first")
+				return
+			}
+			rule = &manager.CalendarRule{Mode: in.Mode, Weekdays: in.Weekdays, Times: in.Times}
+		}
+		if err := m.SetSchedule(r.Context(), h, r.PathValue("project"), rule); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}))
+	register("GET /api/schedule-timezone", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"timezone": m.ScheduleTimezone()})
+	})
 	register("GET /api/schedules", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := m.Schedules(r.Context())
 		if err != nil {
