@@ -272,21 +272,42 @@ func (s Store) ByID(ctx context.Context, id string) (Host, error) {
 	return h, err
 }
 
-// RemoveUnmanaged removes only local onboarding records with no update history.
-func (s Store) RemoveUnmanaged(ctx context.Context, h Host) error {
-	r, err := s.DB.ExecContext(ctx, "DELETE FROM hosts WHERE id=? AND NOT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=?)", h.ID, h.ID)
+// Remove deletes the local enrollment, including completed activity and
+// dependent schedules, overrides and links. Never interrupt an active job.
+// A single transaction serializes this with the scheduler and file saves.
+func (s Store) Remove(ctx context.Context, h Host) error {
+	if !keyIDPattern.MatchString(h.ID) {
+		return errors.New("invalid host enrollment")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return errors.New("could not remove host")
 	}
-	n, err := r.RowsAffected()
+	defer tx.Rollback()
+	var active int
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM update_jobs WHERE host_id=? AND status IN ('queued','running'))", h.ID).Scan(&active); err != nil {
+		return errors.New("could not check active updates")
+	}
+	if active != 0 {
+		return errors.New("Wait for queued or running updates to finish before removing this host.")
+	}
+	// The foreign key on update_jobs intentionally restricts host deletion.
+	// Only the selected enrollment's completed history is removed.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM update_jobs WHERE host_id=?", h.ID); err != nil {
+		return errors.New("could not remove update history")
+	}
+	r, err := tx.ExecContext(ctx, "DELETE FROM hosts WHERE id=?", h.ID)
 	if err != nil {
-		return err
+		return errors.New("could not remove host")
 	}
-	if n != 1 {
-		return errors.New("host has update history; removal is not available in this preview")
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		return errors.New("host enrollment changed; refresh and try again")
 	}
-	if keyIDPattern.MatchString(h.ID) {
-		_ = os.Remove(filepath.Join(s.DataDir, "ssh", h.ID+".enc"))
+	if err = tx.Commit(); err != nil {
+		return errors.New("could not save host removal")
 	}
+	// Deleting the enrollment makes its independently encrypted credential
+	// unusable by the app. Remove the corresponding secret file afterward.
+	_ = os.Remove(filepath.Join(s.DataDir, "ssh", h.ID+".enc"))
 	return nil
 }

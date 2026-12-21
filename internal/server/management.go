@@ -213,7 +213,7 @@ func registerManagement(mux *http.ServeMux, m manager.Manager, password string, 
 		writeJSON(w, 200, map[string]string{"public_key": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))})
 	}))
 	register("DELETE /api/hosts/{name}", withHost(func(w http.ResponseWriter, r *http.Request, h hosts.Host) {
-		if err := m.Store.RemoveUnmanaged(r.Context(), h); err != nil {
+		if err := m.Store.Remove(r.Context(), h); err != nil {
 			fail(w, 409, err.Error())
 			return
 		}
