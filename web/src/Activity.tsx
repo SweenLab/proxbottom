@@ -34,6 +34,6 @@ function ActivityRow({job}:{job:Job}){
  </td></tr>
  </>
 }
-export function Activity({jobs}:{jobs:Job[]}){
- return <section className="activity"><h2>Activity</h2>{jobs.length===0?<p className="muted small">No operations yet.</p>:<div className="activity-scroll"><table><thead><tr><th>Time</th><th>Stack</th><th>Status</th><th>Event</th></tr></thead><tbody>{jobs.map(job=><ActivityRow key={job.id} job={job}/>)}</tbody></table></div>}</section>
+export function Activity({jobs,title='Activity',emptyMessage='No operations yet.'}:{jobs:Job[];title?:string;emptyMessage?:string}){
+ return <section className="activity"><h2>{title}</h2>{jobs.length===0?<p className="muted small">{emptyMessage}</p>:<div className="activity-scroll"><table><thead><tr><th>Time</th><th>Stack</th><th>Status</th><th>Event</th></tr></thead><tbody>{jobs.map(job=><ActivityRow key={job.id} job={job}/>)}</tbody></table></div>}</section>
 }

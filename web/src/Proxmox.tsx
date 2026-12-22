@@ -1,5 +1,5 @@
 import {NumericInput} from './NumericInput'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import {CreateLXCDialog,BackupDialog,DeleteLXCDialog} from './PVEOperations'
 import {OperationDialog,type Action} from './Operations'
 import { Modal } from './Dialogs'
@@ -69,13 +69,13 @@ function AddPVE({api,close,saved}:{api:Api;close:()=>void;saved:(name:string,onb
  </form></Modal>
 }
 
-export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker,dockerChanged}:{api:Api;dockerHosts:Host[];openDocker:(name:string)=>void;onboardDocker:(name:string)=>void;dockerChanged:()=>void}){
+export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker,dockerChanged,navigation,initialHost}:{navigation:ReactNode;initialHost?:string;api:Api;dockerHosts:Host[];openDocker:(name:string)=>void;onboardDocker:(name:string)=>void;dockerChanged:()=>void}){
  const [createNode,setCreateNode]=useState(''),[backup,setBackup]=useState<{node:string;vmid:number;name:string}|null>(null),[maintenance,setMaintenance]=useState<{host:string;action:Action}|null>(null)
  const [deleting,setDeleting]=useState<{node:string;lxc:LXC}|null>(null)
  const [taskWarning,setTaskWarning]=useState('')
  const [sortOrder,setSortOrder]=useState<LXCSort>('vmid-asc')
  const [links,setLinks]=useState<Link[]>([]),[linking,setLinking]=useState(false)
- const [hosts,setHosts]=useState<PVEHost[]>([]),[selected,setSelected]=useState(''),[nodes,setNodes]=useState<Node[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(''),[add,setAdd]=useState(false),[remove,setRemove]=useState(false),[target,setTarget]=useState<Target|null>(null),[task,setTask]=useState<TaskState|null>(null),[busy,setBusy]=useState(false)
+ const [hosts,setHosts]=useState<PVEHost[]>([]),[selected,setSelected]=useState(initialHost||''),[nodes,setNodes]=useState<Node[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(''),[add,setAdd]=useState(false),[remove,setRemove]=useState(false),[target,setTarget]=useState<Target|null>(null),[task,setTask]=useState<TaskState|null>(null),[busy,setBusy]=useState(false)
  const reloadHosts=useCallback(async()=>{try{const rows=await api<PVEHost[]>('/api/proxmox');setHosts(rows);setSelected(s=>rows.some(h=>h.name===s)?s:rows[0]?.name||'')}catch(e){setError(message(e))}},[api])
  const inventory=useCallback(async(name:string,signal?:AbortSignal)=>{if(!name)return;setLoading(true);setError('');try{const [rows,savedLinks]=await Promise.all([api<Node[]>(path(name)+'/inventory','GET',undefined,signal),api<Link[]>(path(name)+'/links','GET',undefined,signal)]);if(!signal?.aborted){setNodes(rows);setLinks(savedLinks)}}catch(e){if(!signal?.aborted)setError(message(e))}finally{if(!signal?.aborted)setLoading(false)}},[api])
  useEffect(()=>{void reloadHosts()},[reloadHosts])
@@ -93,7 +93,7 @@ export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker,dockerCha
  const removeHost=async()=>{setBusy(true);setError('');try{await api(path(selected),'DELETE');setRemove(false);setNodes([]);setLinks([]);setSelected('');await reloadHosts()}catch(e){setError(message(e))}finally{setBusy(false)}}
  const link=async(node:string,vmid:number,ssh_host:string)=>{setLinking(true);setError('');try{await api(path(selected)+'/nodes/'+encodeURIComponent(node)+'/lxc/'+vmid+'/link','PUT',{ssh_host});setLinks(await api<Link[]>(path(selected)+'/links'))}catch(e){setError(message(e))}finally{setLinking(false)}}
  const taskRunning=task?.status==='Running'
- return <div className="workspace"><aside className="hosts"><div className="rail-title"><h2>Proxmox</h2><button className="secondary small" onClick={()=>void inventory(selected)} disabled={!selected||loading}>↻ Refresh</button></div><nav aria-label="Proxmox hosts">{hosts.map(h=><button key={h.name} className={'host-link '+(selected===h.name?'selected':'')} disabled={taskRunning} onClick={()=>setSelected(h.name)}><span>{h.name}</span><small>{h.address}</small></button>)}</nav><button className="secondary pve-add" onClick={()=>setAdd(true)}>＋ Add Proxmox host</button></aside>
+ return <div className="workspace"><aside className="hosts">{navigation}<div className="rail-title"><h2>Proxmox</h2><button className="secondary small" onClick={()=>void inventory(selected)} disabled={!selected||loading}>↻ Refresh</button></div><nav aria-label="Proxmox hosts">{hosts.map(h=><button key={h.name} className={'host-link '+(selected===h.name?'selected':'')} disabled={taskRunning} onClick={()=>setSelected(h.name)}><span>{h.name}</span><small>{h.address}</small></button>)}</nav><button className="secondary pve-add" onClick={()=>setAdd(true)}>＋ Add Proxmox host</button></aside>
  <main className="main-content"><div className="main-heading"><div><h1>Proxmox LXCs</h1><p className="muted small">{selected||'Connect an independent Proxmox server'}</p></div>{selected&&<div className="heading-actions"><label className="lxc-sort"><span>Sort by</span><select aria-label="Sort LXCs" value={sortOrder} onChange={e=>setSortOrder(e.target.value as LXCSort)}><option value="vmid-asc">VMID (lowest first)</option><option value="vmid-desc">VMID (highest first)</option><option value="name-asc">Hostname (A–Z)</option><option value="name-desc">Hostname (Z–A)</option><option value="running-first">Running first</option></select></label><button className="text-button muted" disabled={taskRunning} onClick={()=>{setError('');setRemove(true)}}>Remove connection</button></div>}</div>
  {error&&!target&&!remove&&<p className="error" role="alert">{error}</p>}
  {!selected?<section className="empty"><h2>Add a Proxmox host</h2><p>Discover LXC containers over the Proxmox API.</p><button className="primary" onClick={()=>setAdd(true)}>Connect host</button></section>:loading?<p className="muted">Discovering LXCs…</p>:nodes.map(n=><article key={n.node} className="stack"><div className="stack-head"><div className="stack-title"><span><strong>{n.node}</strong><small>{n.status} · {n.lxcs.length} LXCs</small></span></div><button className="secondary" disabled={taskRunning||n.status!=='online'} onClick={()=>setCreateNode(n.node)}>＋ Create LXC</button></div>

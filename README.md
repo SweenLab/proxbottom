@@ -10,6 +10,7 @@ An open-source, self-hosted, agentless Proxmox and Docker manager from SweenLab.
 
 ## Features
 
+- Dashboard: default landing page with Proxmox inventory, registered Docker connections, upcoming updates and recent activity. Navigate directly to a host from the overview.
 - Docker: agentless SSH enrollment, Compose discovery, files and new stacks, lifecycle actions, manual and scheduled updates, expandable activity, searchable container inventory, published ports, on-demand CPU/RAM and logs.
 - Proxmox: automatic or manual API-token setup, LXC discovery, start, graceful shutdown, restart, creation from downloaded templates, confirmed LXC deletion with automatic Docker cleanup, backup now and native recurring backups.
 - Guest maintenance: Debian/Ubuntu package updates and selected tools including Docker Engine and Compose and optional Tailscale, over verified guest SSH. No SSH into Proxmox nodes.

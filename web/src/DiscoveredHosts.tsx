@@ -5,13 +5,13 @@ type PVEHost={name:string}
 type Node={node:string;status:string;lxcs:{vmid:number;name:string;status:string}[]}
 type Link={node:string;vmid:number;ssh_host:string}
 export type Guest={key:string;server:string;node:string;vmid:number;name:string;status:string;dockerHost?:string}
-type Group={name:string;guests:Guest[];error?:string}
+export type Group={name:string;guests:Guest[];error?:string}
 export const guestPath=(g:Guest)=>'/api/proxmox/'+encodeURIComponent(g.server)+'/nodes/'+encodeURIComponent(g.node)+'/lxc/'+g.vmid
 
 // Discovery is a derived view, not a second set of stored Docker hosts.
 // A Proxmox server + node + guest ID uniquely identifies every imported LXC.
 export function useDiscoveredHosts(api:Api,enabled:boolean){
- const [groups,setGroups]=useState<Group[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState('')
+ const [groups,setGroups]=useState<Group[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(''),[ready,setReady]=useState(false)
  const active=useRef<AbortController|null>(null)
  const refresh=useCallback(async()=>{
   active.current?.abort()
@@ -30,14 +30,14 @@ export function useDiscoveredHosts(api:Api,enabled:boolean){
    }))
    if(!ctrl.signal.aborted)setGroups(results)
   }catch(e){if(!ctrl.signal.aborted){setError(message(e));setGroups([])}}
-  finally{if(!ctrl.signal.aborted)setLoading(false)}
+  finally{if(!ctrl.signal.aborted){setLoading(false);setReady(true)}}
  },[api])
  useEffect(()=>{
   if(enabled)void refresh()
-  else{active.current?.abort();setLoading(false);setGroups([]);setError('')}
+  else{active.current?.abort();setLoading(false);setGroups([]);setError('');setReady(false)}
   return()=>active.current?.abort()
  },[enabled,refresh])
- return {groups,loading,error,refresh}
+ return {groups,loading,error,refresh,ready}
 }
 
 export function DockerHosts({hosts,groups,selected,pending,chooseHost,chooseGuest}:{hosts:Host[];groups:Group[];selected:string;pending:string;chooseHost:(name:string)=>void;chooseGuest:(guest:Guest)=>void}){

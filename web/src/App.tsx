@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, useRef, type FormEvent } from 'react'
 import mark from '../../assets/branding/proxbottom-mark.svg'
 import brand from '../../assets/branding/proxbottom-brand.png'
 import { ProxmoxPanel } from './Proxmox'
@@ -6,6 +6,7 @@ import { DockerHosts,GuestConnection,useDiscoveredHosts,guestPath,type Guest } f
 import { FileEditor } from './FileEditor'
 import {OperationDialog,CreateStack,type Action,actionLabels} from './Operations'
 import { Activity } from './Activity'
+import { Dashboard, Navigation, type View } from './Dashboard'
 import { BulkConnect } from './BulkConnect'
 import { AddHost, Configure, UpdateDialog, ScheduleDialog, PublicKeyDialog, Modal } from './Dialogs'
 import { request, message, hostPath, formatTime, formatSchedule, type Api, type Host, type Inventory, type Stack, type Container, type Job, type Schedule } from './api'
@@ -41,16 +42,18 @@ function Login({onLogin}:{onLogin:(token:string)=>void}){
  return <main className="login-page"><section className="login"><img src={brand} alt="ProxBottom — A dependable bottom for your homelab."/><form className="form" onSubmit={submit}><h1>Sign in</h1><label>Admin password<input required type="password" autoComplete="current-password" autoFocus value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p className="error" role="alert">{error}</p>}<button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section></main>
 }
 export function App(){
- const [view,setView]=useState<'docker'|'proxmox'>('docker')
+ const [view,setView]=useState<View>('dashboard')
+ const [pveTarget,setPVETarget]=useState('')
+ const [hostsReady,setHostsReady]=useState(false),[activityReady,setActivityReady]=useState(false),[hostError,setHostError]=useState(''),[activityError,setActivityError]=useState('')
  const [token,setToken]=useState(()=>sessionStorage.getItem('proxbottom-session')||'')
  const [all,setAll]=useState<Host[]>([]),[selected,setSelected]=useState(''),[inventory,setInventory]=useState<Inventory|null>(null),[jobs,setJobs]=useState<Job[]>([]),[schedules,setSchedules]=useState<Schedule[]>([])
  const [bulkServer,setBulkServer]=useState('')
  const [pending,setPending]=useState(''),[linkBusy,setLinkBusy]=useState(false),[linkError,setLinkError]=useState('')
  const [dialog,setDialog]=useState<Dialog|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[removeBusy,setRemoveBusy]=useState(false),[removeError,setRemoveError]=useState('')
  const signIn=(t:string)=>{sessionStorage.setItem('proxbottom-session',t);setToken(t)}
- const logoutLocal=useCallback(()=>{sessionStorage.removeItem('proxbottom-session');setToken('');setAll([]);setSelected('');setPending('');setBulkServer('');setLinkError('');setInventory(null);setDialog(null);setError('');setNotice('')},[])
+ const logoutLocal=useCallback(()=>{sessionStorage.removeItem('proxbottom-session');setToken('');setAll([]);setSelected('');setPending('');setBulkServer('');setLinkError('');setInventory(null);setDialog(null);setError('');setNotice('');setView('dashboard');setPVETarget('');setHostsReady(false);setActivityReady(false);setHostError('');setActivityError('');setJobs([]);setSchedules([])},[])
  const api:Api=useCallback(async<T,>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>=>{try{return await request<T>(path,token,method,body,signal)}catch(e){if(message(e)==='Sign in required')logoutLocal();throw e}},[token,logoutLocal])
- const discovery=useDiscoveredHosts(api,!!token&&view==='docker')
+ const discovery=useDiscoveredHosts(api,!!token&&view!=='proxmox')
  const allGuests=discovery.groups.flatMap(g=>g.guests)
  const pendingGuest=allGuests.find(g=>g.key===pending)
  const bulkGuests=allGuests.filter(g=>g.status==='running'&&!g.dockerHost)
@@ -58,17 +61,21 @@ export function App(){
   if(!bulkServer||view!=='docker'||discovery.loading||!discovery.groups.some(g=>g.name===bulkServer))return
   const guests=bulkGuests.filter(g=>g.server===bulkServer);setBulkServer('');if(guests.length)setDialog({type:'bulk',guests})
  },[view,discovery.loading,discovery.groups,bulkServer])
- const loadHosts=useCallback(async()=>{try{const data=await api<Host[]>('/api/hosts');setAll(data);setSelected(old=>data.some(h=>h.name===old)?old:data[0]?.name||'')}catch(e){setError(message(e))}},[api])
- const loadActivity=useCallback(async()=>{try{const [j,s]=await Promise.all([api<Job[]>('/api/jobs'),api<Schedule[]>('/api/schedules')]);setJobs(j);setSchedules(s)}catch(e){setError(message(e))}},[api])
+ const loadHosts=useCallback(async()=>{try{const data=await api<Host[]>('/api/hosts');setAll(data);setSelected(old=>data.some(h=>h.name===old)?old:data[0]?.name||'');setHostsReady(true);setHostError('')}catch(e){setHostError(message(e));setError(message(e))}},[api])
+ const loadActivity=useCallback(async()=>{try{const [j,s]=await Promise.all([api<Job[]>('/api/jobs'),api<Schedule[]>('/api/schedules')]);setJobs(j);setSchedules(s);setActivityReady(true);setActivityError('')}catch(e){setActivityError(message(e));setError(message(e))}},[api])
  const dockerChanged=useCallback(()=>{void loadHosts();void loadActivity()},[loadHosts,loadActivity])
- useEffect(()=>{if(!token||view!=='docker')return;void loadHosts();const timer=window.setInterval(()=>void loadHosts(),5000);return()=>window.clearInterval(timer)},[token,view,loadHosts])
+ useEffect(()=>{if(!token)return;void loadHosts();const timer=window.setInterval(()=>void loadHosts(),5000);return()=>window.clearInterval(timer)},[token,loadHosts])
+ const previousView=useRef<View>('dashboard')
+ useEffect(()=>{if(token&&view==='dashboard'&&previousView.current==='docker')void discovery.refresh();previousView.current=view},[token,view,discovery.refresh])
  const dockerHostNames=all.map(h=>h.name).sort().join('\n')
  useEffect(()=>{if(token&&view==='docker')void discovery.refresh()},[token,view,dockerHostNames,discovery.refresh])
  const refreshInventory=useCallback(async(name:string,signal?:AbortSignal)=>{if(!name)return;setLoading(true);setError('');try{const data=await api<Inventory>(hostPath(name)+'/inventory','GET',undefined,signal);if(!signal?.aborted)setInventory(data)}catch(e){if(!signal?.aborted)setError(message(e))}finally{if(!signal?.aborted)setLoading(false)}},[api])
- useEffect(()=>{if(!token)return;void loadHosts();void loadActivity();const timer=window.setInterval(()=>void loadActivity(),3000);return()=>window.clearInterval(timer)},[token,loadHosts,loadActivity])
- useEffect(()=>{setInventory(null);setError('');setNotice('');if(!token||!selected||pending){setLoading(false);return}const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()},[selected,token,pending,refreshInventory])
+ useEffect(()=>{if(!token)return;void loadActivity();const timer=window.setInterval(()=>void loadActivity(),3000);return()=>window.clearInterval(timer)},[token,loadHosts,loadActivity])
+ useEffect(()=>{setInventory(null);setError('');setNotice('');if(!token||view!=='docker'||!selected||pending){setLoading(false);return}const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()},[selected,token,pending,refreshInventory,view])
  const latestFinished=jobs.find(j=>j.host===selected&&j.finished_at)?.finished_at
- useEffect(()=>{if(token&&selected&&latestFinished&&!pending){const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()}},[latestFinished,token,selected,pending,refreshInventory])
+ useEffect(()=>{if(token&&view==='docker'&&selected&&latestFinished&&!pending){const c=new AbortController();void refreshInventory(selected,c.signal);return()=>c.abort()}},[latestFinished,token,selected,pending,refreshInventory,view])
+ const changeView=(next:View)=>{setDialog(null);if(next==='proxmox')setPVETarget('');setView(next)}
+ const navigation=<Navigation view={view} change={changeView}/>
  const close=()=>setDialog(null)
  const afterChange=(text:string,refresh=false)=>{close();setNotice(text);void loadActivity();if(refresh)void refreshInventory(selected)}
  const host=pendingGuest?undefined:all.find(h=>h.name===selected)
@@ -90,8 +97,8 @@ export function App(){
  },[discovery.loading,view,pending,pendingGuest])
 
  if(!token)return <Login onLogin={signIn}/>
- return <div className="app-shell"><header className="top-bar"><div className="wordmark"><img src={mark} alt=""/><div className="wordmark-text"><span>Prox<span>Bottom</span></span><small>A dependable bottom for your homelab.</small></div></div><div className="top-actions"><button className="secondary" aria-pressed={view==='docker'} onClick={()=>setView('docker')}>Docker</button><button className="secondary" aria-pressed={view==='proxmox'} onClick={()=>setView('proxmox')}>Proxmox</button>{view==='docker'&&<button className="secondary accent" onClick={()=>setDialog({type:'host'})}>＋ Add host</button>}<button className="text-button" onClick={()=>{void api('/api/logout','POST').catch(()=>{});logoutLocal()}}>Sign out</button></div></header>
- {view==='proxmox'?<ProxmoxPanel api={api} dockerHosts={all} dockerChanged={dockerChanged} openDocker={name=>{chooseHost(name);setView('docker')}} onboardDocker={name=>{setBulkServer(name);setView('docker')}}/>:<div className="workspace"><aside className="hosts"><div className="rail-title"><h2>Hosts</h2><button className="secondary small" onClick={()=>{void loadHosts();void discovery.refresh();if(host)void refreshInventory(selected);void loadActivity()}} disabled={loading||discovery.loading}>↻ Refresh</button></div>{bulkGuests.length>0&&<button className="secondary bulk-start" onClick={()=>setDialog({type:'bulk',guests:bulkGuests})}>Connect LXCs ({bulkGuests.length})</button>}<DockerHosts hosts={all} groups={discovery.groups} selected={pendingGuest?'':selected} pending={pending} chooseHost={chooseHost} chooseGuest={chooseGuest}/>{discovery.loading&&<p className="muted small no-hosts">Discovering LXCs…</p>}{discovery.error&&<p className="muted small no-hosts" role="alert">Proxmox discovery unavailable</p>}{!discovery.loading&&!discovery.groups.length&&all.length===0&&<p className="muted small no-hosts">No hosts added yet.</p>}</aside>
+ return <div className="app-shell"><header className="top-bar"><div className="wordmark"><img src={mark} alt=""/><div className="wordmark-text"><span>Prox<span>Bottom</span></span><small>A dependable bottom for your homelab.</small></div></div><div className="top-actions">{view==='docker'&&<button className="secondary accent" onClick={()=>setDialog({type:'host'})}>＋ Add host</button>}<button className="text-button" onClick={()=>{void api('/api/logout','POST').catch(()=>{});logoutLocal()}}>Sign out</button></div></header>
+ {view==='dashboard'?<div className="workspace"><aside className="hosts">{navigation}</aside><Dashboard groups={discovery.groups} hosts={all} jobs={jobs} schedules={schedules} discoveryLoading={discovery.loading} discoveryReady={discovery.ready} discoveryError={discovery.error} hostsReady={hostsReady} activityReady={activityReady} hostError={hostError} activityError={activityError} refresh={async()=>{await Promise.all([loadHosts(),loadActivity(),discovery.refresh()])}} openProxmox={name=>{setPVETarget(name||'');setView('proxmox')}} openDocker={name=>{if(name)chooseHost(name);setView('docker')}}/></div>:view==='proxmox'?<ProxmoxPanel navigation={navigation} initialHost={pveTarget} api={api} dockerHosts={all} dockerChanged={dockerChanged} openDocker={name=>{chooseHost(name);setView('docker')}} onboardDocker={name=>{setBulkServer(name);setView('docker')}}/>:<div className="workspace"><aside className="hosts">{navigation}<div className="rail-title"><h2>Hosts</h2><button className="secondary small" onClick={()=>{void loadHosts();void discovery.refresh();if(host)void refreshInventory(selected);void loadActivity()}} disabled={loading||discovery.loading}>↻ Refresh</button></div>{bulkGuests.length>0&&<button className="secondary bulk-start" onClick={()=>setDialog({type:'bulk',guests:bulkGuests})}>Connect LXCs ({bulkGuests.length})</button>}<DockerHosts hosts={all} groups={discovery.groups} selected={pendingGuest?'':selected} pending={pending} chooseHost={chooseHost} chooseGuest={chooseGuest}/>{discovery.loading&&<p className="muted small no-hosts">Discovering LXCs…</p>}{discovery.error&&<p className="muted small no-hosts" role="alert">Proxmox discovery unavailable</p>}{!discovery.loading&&!discovery.groups.length&&all.length===0&&<p className="muted small no-hosts">No hosts added yet.</p>}</aside>
  <main className="main-content"><div className="main-heading"><div><h1>{pendingGuest?pendingGuest.name:'Stacks'}</h1>{pendingGuest&&<p className="muted small">{pendingGuest.server} · {pendingGuest.node} · LXC {pendingGuest.vmid} · {pendingGuest.status}</p>}{host&&<p className="muted small">{host.name} · {host.address}:{host.port}{loading?' · Discovering…':inventory?' · '+new Date(inventory.discovered_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}</p>}</div>{host&&<div className="heading-actions"><button className="secondary" onClick={()=>setDialog({type:'create-stack'})}>＋ Create stack</button><button className="secondary" onClick={()=>setDialog({type:'configure'})}>Register stack</button><select aria-label="Host maintenance" value="" onChange={e=>{if(e.target.value)setDialog({type:'operation',action:e.target.value as Action})}}><option value="">Maintenance</option><option value="os-update">Update OS</option><option value="install-tools">Install tools</option></select>{host.auth==='key'&&<button className="secondary" onClick={()=>setDialog({type:'key',initial:''})}>Public key</button>}<button className="text-button muted" onClick={()=>{setRemoveError('');setDialog({type:'remove',name:selected})}}>Remove host</button></div>}</div>
  {!pendingGuest&&error&&<p className="error" role="alert">{error}</p>}{!pendingGuest&&notice&&<p className="success" role="status">{notice}</p>}
  {pendingGuest&&linkError&&<p className="error" role="alert">{linkError}</p>}
