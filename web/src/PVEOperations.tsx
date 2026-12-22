@@ -17,7 +17,7 @@ type SetupView={steps?:SetupStep[];status:string;stage?:string;error?:string;war
 type Options={vmid:number;root_storage:string[];templates:{volid:string}[];bridges:string[]}
 type BackupOptions={storage:string[];jobs:{id:string;storage:string;mode:string;schedule:string;enabled:number}[]}
 function Auth({auth,setAuth,busy}:{auth:Credentials;setAuth:(v:Credentials)=>void;busy:boolean}){
- return <><p className="muted small">Use the saved API token if it has the required privileges, or enter a temporary Proxmox login. The login is not stored. Automatic setup tokens are intentionally scoped; creation and backup schedules typically require a temporary login.</p><div className="field-pair"><label>Proxmox username<input disabled={busy} placeholder="root@pam (optional)" value={auth.username} onChange={e=>setAuth({...auth,username:e.target.value})}/></label><label>Proxmox password<input disabled={busy} type="password" autoComplete="off" value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})}/></label></div>{location.protocol==='http:'&&<p className="warning">HTTP does not encrypt credentials between your browser and ProxBottom. Use a trusted private network or HTTPS.</p>}</>
+ return <><p className="muted small">Use the saved API token if it has the required privileges, or enter a temporary Proxmox login. The login is not stored. Automatic setup tokens are intentionally scoped; creation, deletion and backup schedules typically require a temporary login.</p><div className="field-pair"><label>Proxmox username<input disabled={busy} placeholder="root@pam (optional)" value={auth.username} onChange={e=>setAuth({...auth,username:e.target.value})}/></label><label>Proxmox password<input disabled={busy} type="password" autoComplete="off" value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})}/></label></div>{location.protocol==='http:'&&<p className="warning">HTTP does not encrypt credentials between your browser and ProxBottom. Use a trusted private network or HTTPS.</p>}</>
 }
 export function CreateLXCDialog({api,base,node,automatic,close,submitted}:{api:Api;base:string;node:string;automatic:boolean;close:()=>void;submitted:(r:Result)=>void}){
  const [auth,setAuth]=useState<Credentials>({username:'root@pam',password:''}),[options,setOptions]=useState<Options|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
@@ -93,4 +93,25 @@ export function BackupDialog({api,base,label,close,submitted}:{api:Api;base:stri
  <p className="warning">Backups use storage space. Suspend or stop mode can interrupt services.</p>
  <h3>ProxBottom backup schedules</h3>{options.jobs.length===0?<p className="muted small">No schedules created by ProxBottom for this guest.</p>:options.jobs.map(j=><div className="inline-field" key={j.id}><span>{j.storage} · {j.schedule} · {j.mode}{!j.enabled?' · disabled':''}</span>{deleting===j.id?<><button type="button" className="secondary" disabled={busy} onClick={()=>setDeleting('')}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={()=>void run('delete',j.id)}>Confirm removal</button></>:<button type="button" className="secondary" disabled={busy} onClick={()=>setDeleting(j.id)}>Remove schedule</button>}</div>)}</>}
  {notice&&<p className="success">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" type="button" disabled={busy} onClick={close}>Close</button><button className="primary" disabled={busy||!options||!storage||(schedule&&frequency!=='daily'&&!days.length)}>{busy?'Working…':schedule?'Create schedule':'Run backup'}</button></footer></form></Modal>
+}
+
+export function DeleteLXCDialog({api,base,node,vmid,hostname,linkedHost,openDocker,close,submitted}:{api:Api;base:string;node:string;vmid:number;hostname:string;linkedHost?:string;openDocker:(name:string)=>void;close:()=>void;submitted:(r:Result)=>void}){
+ const [auth,setAuth]=useState<Credentials>({username:'root@pam',password:''}),[confirmation,setConfirmation]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
+ const submit=async(e:FormEvent)=>{
+  e.preventDefault();if(busy||linkedHost||confirmation!==String(vmid))return
+  setBusy(true);setError('')
+  const requestAuth=auth.username==='root@pam'&&!auth.password?{username:'',password:''}:auth
+  try{const r=await api<Result>(base+'/delete','POST',{...requestAuth,hostname,confirm_vmid:confirmation});submitted(r)}catch(e){setError(message(e))}finally{setBusy(false);setAuth(a=>({...a,password:''}))}
+ }
+ return <Modal title={'Delete LXC '+vmid+'?'} close={()=>{if(!busy)close()}}><form className="form lifecycle-form" onSubmit={submit}>
+ <p>Delete <strong>{hostname}</strong> (VMID {vmid}) on <strong>{node}</strong> permanently.</p>
+ <p className="warning">This destroys the LXC, its configuration and its owned disks. It cannot be undone. Existing backup archives are not deleted; review any Proxmox backup schedules or other references to this VMID before reusing it.</p>
+ {linkedHost?<><p className="warning">This guest has a saved Docker connection ({linkedHost}). Remove that connection in Docker first so its credentials and update schedules cannot target a future guest.</p><footer><button type="button" className="secondary" onClick={close}>Cancel</button><button type="button" className="primary" onClick={()=>{close();openDocker(linkedHost)}}>Manage Docker connection</button></footer></>:<>
+ <Auth auth={auth} setAuth={setAuth} busy={busy}/>
+ <p className="muted small">Leave the password blank with root@pam to use the saved API token.</p>
+ <label>Type {vmid} to confirm<input value={confirmation} onChange={e=>setConfirmation(e.target.value)} inputMode="numeric" autoComplete="off" required disabled={busy} placeholder={String(vmid)}/></label>
+ {error&&<p className="error" role="alert">{error}</p>}
+ <footer><button type="button" className="secondary" onClick={close} disabled={busy}>Cancel</button><button className="danger" disabled={busy||confirmation!==String(vmid)}>{busy?'Submitting…':'Delete LXC'}</button></footer>
+ </>}
+ </form></Modal>
 }

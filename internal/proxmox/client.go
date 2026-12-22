@@ -244,6 +244,45 @@ func (c *Client) Action(ctx context.Context, node string, vmid int, action strin
 	}
 	return upid, nil
 }
+
+// DeleteGuest only destroys a stopped LXC whose current name matches the
+// confirmed target. Proxmox also enforces stop/protection/lock checks itself.
+func (c *Client) DeleteGuest(ctx context.Context, node string, vmid int, hostname string) (string, error) {
+	if !namePattern.MatchString(node) || vmid < 100 || vmid > 999999999 || hostname == "" {
+		return "", errors.New("invalid LXC target")
+	}
+	var guests []LXC
+	if err := c.call(ctx, "GET", "/nodes/"+node+"/lxc", nil, &guests); err != nil {
+		return "", err
+	}
+	found := false
+	for _, guest := range guests {
+		if guest.VMID == vmid {
+			if guest.Name != hostname {
+				return "", errors.New("LXC hostname changed; refresh inventory before deleting")
+			}
+			if guest.Status != "stopped" {
+				return "", errors.New("shut down the LXC before deleting it")
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", errors.New("LXC not found; refresh inventory before deleting")
+	}
+	// No force, purge, skiplock or unreferenced disk deletion. Proxmox
+	// retains backup archives and unrelated storage.
+	var upid string
+	if err := c.call(ctx, "DELETE", fmt.Sprintf("/nodes/%s/lxc/%d", node, vmid), nil, &upid); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(upid, "UPID:"+node+":") || len(upid) > 512 || strings.ContainsAny(upid, "/\\?#\r\n") {
+		return "", errors.New("Proxmox returned an unexpected task ID; inspect the target before retrying")
+	}
+	return upid, nil
+}
+
 func (c *Client) Task(ctx context.Context, node, upid string) (Task, error) {
 	var t Task
 	if !namePattern.MatchString(node) || !strings.HasPrefix(upid, "UPID:"+node+":") || len(upid) > 512 || strings.ContainsAny(upid, "/\\?#\r\n") {

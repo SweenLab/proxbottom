@@ -335,6 +335,46 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 		}
 		writeJSON(w, 202, map[string]string{"upid": upid})
 	}))
+	register("POST /api/proxmox/{name}/nodes/{node}/lxc/{vmid}/delete", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
+		var in struct {
+			proxmox.Credentials
+			Hostname    string `json:"hostname"`
+			ConfirmVMID string `json:"confirm_vmid"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		vmid, err := strconv.Atoi(r.PathValue("vmid"))
+		if err != nil || vmid < 100 || vmid > 999999999 || in.ConfirmVMID != strconv.Itoa(vmid) || in.Hostname == "" {
+			fail(w, 400, "type the exact LXC ID to confirm deletion")
+			return
+		}
+		node, name := r.PathValue("node"), r.PathValue("name")
+		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+		defer cancel()
+		links, err := s.PVELinks(ctx, name)
+		if err != nil {
+			fail(w, 500, "could not verify Docker connections before deletion")
+			return
+		}
+		for _, link := range links {
+			if link.Node == node && link.VMID == vmid {
+				fail(w, 409, "Remove this LXC's saved Docker host connection first, including its scheduled updates")
+				return
+			}
+		}
+		client, err := c.WithCredentials(ctx, in.Credentials)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		upid, err := client.DeleteGuest(ctx, node, vmid, in.Hostname)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 202, map[string]string{"upid": upid})
+	}))
 	register("GET /api/proxmox/{name}/nodes/{node}/task", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
 		status, err := c.Task(r.Context(), r.PathValue("node"), r.URL.Query().Get("upid"))
 		if err != nil {

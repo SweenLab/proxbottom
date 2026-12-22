@@ -9,9 +9,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .top-bar{height:84px;padding:0 34px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--color-line)}
 .wordmark{display:flex;align-items:center;gap:18px;font-size:32px;font-weight:400;letter-spacing:-.03em}.wordmark img{width:52px;height:52px}.wordmark span span{color:var(--color-peach)}
 .top-actions,.stack-actions,.heading-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.primary,.secondary,.pink,.text-button{min-height:38px;padding:8px 16px;white-space:nowrap;border-radius:7px;transition:background .15s,border-color .15s;font-weight:500}
+.primary,.secondary,.pink,.text-button,.danger{min-height:38px;padding:8px 16px;white-space:nowrap;border-radius:7px;transition:background .15s,border-color .15s;font-weight:500}
 .primary{background:var(--color-peach);border:1px solid var(--color-peach);color:#20131a}.primary:not(:disabled):hover{background:#ffb27f}
 .secondary{border:1px solid #8b7886;background:transparent;color:var(--color-foreground)}.secondary:not(:disabled):hover{background:#382933;border-color:var(--color-peach)}
+.danger{border:1px solid #d87886;color:#ffc1c7;background:#3b222e}.danger:not(:disabled):hover{background:#65303d;border-color:#ff9aa7}
 .pink{border:1px solid var(--color-pride-pink);background:transparent}.pink:not(:disabled):hover{background:#39243a}
 .accent{border-color:var(--color-peach)}.text-button{border:0;background:transparent}.text-button:hover{color:var(--color-peach)}
 .small{font-size:13px}.muted{color:var(--color-muted)}.workspace{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:calc(100dvh - 84px)}
