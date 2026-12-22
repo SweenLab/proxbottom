@@ -57,6 +57,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 
 .bulk-row .bulk-password{grid-column:1/-1}.bulk-row label{min-width:0}
 
-/* Direct numeric entry for LXC resource sizes without spinner buttons. */
-input.plain-number[type="number"]{appearance:textfield;-moz-appearance:textfield}
-input.plain-number[type="number"]::-webkit-inner-spin-button,input.plain-number[type="number"]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+/* All numeric fields use direct entry without spinner buttons. */
+input[type="number"]{appearance:textfield;-moz-appearance:textfield}
+input[type="number"]::-webkit-inner-spin-button,input[type="number"]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
