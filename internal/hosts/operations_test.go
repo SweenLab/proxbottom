@@ -91,3 +91,59 @@ func TestTailscalePreferences(t *testing.T) {
 		t.Fatal("partial preferences accepted")
 	}
 }
+
+func TestInstallToolProgress(t *testing.T) {
+	o := Operation{Action: "install-tools", Packages: []string{"nano", "curl", "jq"}}
+	plan := o.MaintenanceStages()
+	key := randomSigner(t)
+	h, _, calls := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(cmd string) ([]byte, error) {
+		if strings.HasSuffix(cmd, "apt-get install -y curl") {
+			return nil, errors.New("fixture install failed")
+		}
+		if strings.HasSuffix(cmd, "apt-get install -y jq") {
+			t.Error("ran a later tool after failure")
+		}
+		return nil, nil
+	})
+	var got []UpdateStage
+	err := Operate(t.Context(), h, ssh.PublicKeys(key), MaintenanceProject, ComposeContext{}, o, func(s UpdateStage) {
+		got = append(got, s)
+	})
+	if err == nil || !strings.Contains(err.Error(), "Installing curl failed") || calls.Load() != 4 {
+		t.Fatalf("expected failure at curl: %v, calls %d", err, calls.Load())
+	}
+	if len(got) != 4 || len(plan) != 5 || plan[4].Label != "Installing jq" {
+		t.Fatalf("wrong plan or progress: %v / %v", plan, got)
+	}
+	for i, s := range got {
+		if s != plan[i] {
+			t.Fatalf("progress diverges from plan: %v vs %v", s, plan[i])
+		}
+	}
+}
+
+func TestRootSSHLoginOnly(t *testing.T) {
+	o := Operation{Action: "install-tools", AllowRootSSHLogin: true}
+	plan := o.MaintenanceStages()
+	if len(plan) != 2 || plan[1].Label != "Enabling root SSH password login" {
+		t.Fatalf("unexpected root login plan: %v", plan)
+	}
+	key := randomSigner(t)
+	h, _, calls := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(cmd string) ([]byte, error) {
+		if strings.Contains(cmd, "apt-get update") || strings.Contains(cmd, "apt-get install") {
+			t.Error("root-only setup attempted package installation")
+			return nil, errors.New("unexpected package installation")
+		}
+		if strings.Contains(cmd, "PermitRootLogin") {
+			for _, part := range []string{"Match User root", "PasswordAuthentication yes", "sshd -t -f", "sshd -T -f", "systemctl reload ssh", "mv -f \"$backup\" \"$config\""} {
+				if !strings.Contains(cmd, part) {
+					t.Errorf("missing root SSH configuration safeguard: %s", part)
+				}
+			}
+		}
+		return nil, nil
+	})
+	if err := Operate(t.Context(), h, ssh.PublicKeys(key), MaintenanceProject, ComposeContext{}, o, func(UpdateStage) {}); err != nil || calls.Load() != 2 {
+		t.Fatalf("root-only setup: %v, calls %d", err, calls.Load())
+	}
+}

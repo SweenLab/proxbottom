@@ -45,3 +45,48 @@ func TestPrepareLXCSetup(t *testing.T) {
 		t.Fatal("accepted stopped guest provisioning")
 	}
 }
+
+func TestLXCSetupChecklist(t *testing.T) {
+	setups := newLXCSetups()
+	in := proxmox.CreateLXC{VMID: 123, Start: true, RootPassword: "fixture"}
+	op := hosts.Operation{Action: "install-tools", Packages: []string{"nano", "curl"}, AllowRootSSHLogin: true}
+	j, err := setups.prepare("pve", "node", nil, &in, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer setups.discard(j)
+	initial := j.view(t.Context())
+	if len(initial.Steps) != 9 || initial.Steps[0].Status != "running" {
+		t.Fatalf("wrong initial checklist: %+v", initial.Steps)
+	}
+	j.mu.Lock()
+	j.beginStepLocked(setupVerify, "waiting")
+	j.beginStepLocked(setupConnect, "running")
+	j.beginStepLocked("Checking guest operating system and permissions", "running")
+	j.beginStepLocked("Enabling root SSH password login", "running")
+	j.beginStepLocked("Refreshing package lists", "running")
+	j.beginStepLocked("Installing nano", "running")
+	j.beginStepLocked("Installing curl", "running")
+	j.finishStepLocked("failed")
+	j.beginStepLocked(setupCleanup, "running")
+	j.finishStepLocked("success")
+	j.skipPendingLocked()
+	j.mu.Unlock()
+	result := j.view(t.Context())
+	for i, s := range result.Steps {
+		want := "success"
+		if i == 7 {
+			want = "failed"
+		}
+		if s.Status != want {
+			t.Errorf("%s: got %s want %s", s.Label, s.Status, want)
+		}
+	}
+	if initial.Steps[0].Status != "running" {
+		t.Fatal("API snapshot changed after progress updated")
+	}
+	in = proxmox.CreateLXC{VMID: 124, Start: true, PublicKey: "fixture"}
+	if _, err := setups.prepare("pve", "node", nil, &in, hosts.Operation{Action: "install-tools", AllowRootSSHLogin: true}); err == nil {
+		t.Fatal("enabled password login without root password")
+	}
+}

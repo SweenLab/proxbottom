@@ -28,6 +28,19 @@ type lxcSetup struct {
 	signer                          ssh.Signer
 	op                              hosts.Operation
 	status, stage, problem, warning string
+	steps                           []lxcSetupStep
+}
+
+const (
+	setupCreate  = "Creating LXC"
+	setupVerify  = "Waiting for guest SSH verification"
+	setupConnect = "Connecting to guest"
+	setupCleanup = "Removing temporary SSH key"
+)
+
+type lxcSetupStep struct {
+	Label  string `json:"label"`
+	Status string `json:"status"`
 }
 type lxcSetupView struct {
 	Status    string            `json:"status"`
@@ -35,6 +48,7 @@ type lxcSetupView struct {
 	Error     string            `json:"error,omitempty"`
 	Warning   string            `json:"warning,omitempty"`
 	Addresses []proxmox.Address `json:"addresses"`
+	Steps     []lxcSetupStep    `json:"steps"`
 }
 type lxcSetups struct {
 	mu   sync.Mutex
@@ -48,7 +62,10 @@ func (s *lxcSetups) prepare(server, node string, client *proxmox.Client, in *pro
 		return nil, err
 	}
 	if !in.Start {
-		return nil, errors.New("start the new LXC to install selected tools")
+		return nil, errors.New("start the new LXC to complete guest setup")
+	}
+	if op.AllowRootSSHLogin && in.RootPassword == "" {
+		return nil, errors.New("provide a root password to enable root SSH password login")
 	}
 	if in.RootPassword == "" && strings.TrimSpace(in.PublicKey) == "" {
 		return nil, errors.New("provide your own root password or SSH public key for future guest access")
@@ -75,7 +92,12 @@ func (s *lxcSetups) prepare(server, node string, client *proxmox.Client, in *pro
 	if err != nil {
 		return nil, err
 	}
-	j := &lxcSetup{id: id, server: server, node: node, vmid: in.VMID, client: client, signer: signer, op: op, status: "creating", stage: "Creating LXC", comment: "proxbottom-bootstrap-" + id}
+	j := &lxcSetup{id: id, server: server, node: node, vmid: in.VMID, client: client, signer: signer, op: op, status: "creating", stage: setupCreate, comment: "proxbottom-bootstrap-" + id}
+	j.steps = []lxcSetupStep{{setupCreate, "running"}, {setupVerify, "pending"}, {setupConnect, "pending"}}
+	for _, step := range op.MaintenanceStages() {
+		j.steps = append(j.steps, lxcSetupStep{step.Label, "pending"})
+	}
+	j.steps = append(j.steps, lxcSetupStep{setupCleanup, "pending"})
 	in.PublicKey = strings.TrimSpace(strings.TrimSpace(in.PublicKey) + "\n" + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " " + j.comment)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,23 +167,56 @@ func (j *lxcSetup) created(upid string) {
 			}
 			j.mu.Lock()
 			j.status = "waiting"
-			j.stage = "Waiting for guest SSH verification"
+			j.beginStepLocked(setupVerify, "waiting")
 			j.mu.Unlock()
 			return
 		}
 	}()
 }
+
+// The installer invokes progress just before executing each command. A new
+// step proves the previous command returned successfully; no estimates needed.
+// These helpers are called with the setup mutex held.
+func (j *lxcSetup) finishStepLocked(status string) {
+	for i := range j.steps {
+		if j.steps[i].Status == "running" || j.steps[i].Status == "waiting" {
+			j.steps[i].Status = status
+		}
+	}
+}
+
+func (j *lxcSetup) beginStepLocked(label, status string) {
+	j.finishStepLocked("success")
+	j.stage = label
+	for i := range j.steps {
+		if j.steps[i].Label == label {
+			j.steps[i].Status = status
+			return
+		}
+	}
+}
+
+func (j *lxcSetup) skipPendingLocked() {
+	for i := range j.steps {
+		if j.steps[i].Status == "pending" {
+			j.steps[i].Status = "skipped"
+		}
+	}
+}
+
 func (j *lxcSetup) fail(problem string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.status = "failed"
+	j.finishStepLocked("failed")
+	j.skipPendingLocked()
 	j.problem = problem
 	j.signer = nil
 	j.client = nil
 }
 func (j *lxcSetup) view(ctx context.Context) lxcSetupView {
 	j.mu.Lock()
-	v := lxcSetupView{Status: j.status, Stage: j.stage, Error: j.problem, Warning: j.warning, Addresses: []proxmox.Address{}}
+	v := lxcSetupView{Status: j.status, Stage: j.stage, Error: j.problem, Warning: j.warning, Addresses: []proxmox.Address{}, Steps: append([]lxcSetupStep(nil), j.steps...)}
 	c := j.client
 	j.mu.Unlock()
 	if v.Status == "waiting" && c != nil {
@@ -207,7 +262,7 @@ func (j *lxcSetup) install(ctx context.Context, address, pin string) error {
 		return errors.New("setup already started or expired")
 	}
 	j.status = "installing"
-	j.stage = "Connecting to guest"
+	j.beginStepLocked(setupConnect, "running")
 	j.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 32*time.Minute)
@@ -215,24 +270,35 @@ func (j *lxcSetup) install(ctx context.Context, address, pin string) error {
 		auth := ssh.PublicKeys(signer)
 		err := hosts.Operate(ctx, h, auth, hosts.MaintenanceProject, hosts.ComposeContext{}, j.op, func(step hosts.UpdateStage) {
 			j.mu.Lock()
-			j.stage = step.Label
+			j.beginStepLocked(step.Label, "running")
 			j.mu.Unlock()
 		})
+		j.mu.Lock()
+		if err != nil {
+			j.finishStepLocked("failed")
+			j.problem = err.Error()
+		}
+		j.beginStepLocked(setupCleanup, "running")
+		j.mu.Unlock()
 		cleanupErr := hosts.RemoveBootstrapKey(context.Background(), h, auth, signer.PublicKey())
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		j.signer = nil
 		j.client = nil
 		if cleanupErr != nil {
+			j.finishStepLocked("warning")
 			j.warning = "Could not remove temporary public key " + j.comment + "; remove that entry from /root/.ssh/authorized_keys if present. Its private key has been discarded."
+		} else {
+			j.finishStepLocked("success")
 		}
 		if err != nil {
 			j.status = "failed"
-			j.problem = err.Error()
+			j.skipPendingLocked()
+			j.stage = "Guest setup failed"
 			return
 		}
 		j.status = "complete"
-		j.stage = "Selected tools installed"
+		j.stage = "Guest setup completed"
 	}()
 	return nil
 }
@@ -259,7 +325,9 @@ func (s *lxcSetups) register(register func(string, http.HandlerFunc)) {
 			return
 		}
 		j.status = "skipped"
-		j.stage = "Tool installation skipped"
+		j.finishStepLocked("skipped")
+		j.skipPendingLocked()
+		j.stage = "Guest setup skipped"
 		j.signer, j.client = nil, nil
 		j.warning = "Temporary private key discarded. Remove public key " + j.comment + " from /root/.ssh/authorized_keys if present."
 		j.mu.Unlock()

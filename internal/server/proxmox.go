@@ -185,8 +185,9 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 		var in struct {
 			proxmox.Credentials
 			proxmox.CreateLXC
-			Tools     *hosts.Operation `json:"tools,omitempty"`
-			Confirmed bool             `json:"confirmed"`
+			Tools             *hosts.Operation `json:"tools,omitempty"`
+			AllowRootSSHLogin bool             `json:"allow_root_ssh_login,omitempty"`
+			Confirmed         bool             `json:"confirmed"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -203,12 +204,17 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 			return
 		}
 		var setup *lxcSetup
-		if in.Tools != nil {
-			if in.Tools.Action != "install-tools" {
+		if in.Tools != nil || in.AllowRootSSHLogin {
+			op := hosts.Operation{Action: "install-tools"}
+			if in.Tools != nil {
+				op = *in.Tools
+			}
+			op.AllowRootSSHLogin = in.AllowRootSSHLogin
+			if op.Action != "install-tools" {
 				fail(w, 400, "invalid setup tools operation")
 				return
 			}
-			setup, err = setups.prepare(r.PathValue("name"), r.PathValue("node"), client, &in.CreateLXC, *in.Tools)
+			setup, err = setups.prepare(r.PathValue("name"), r.PathValue("node"), client, &in.CreateLXC, op)
 			if err != nil {
 				fail(w, 400, err.Error())
 				return

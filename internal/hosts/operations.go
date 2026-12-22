@@ -15,6 +15,7 @@ const MaintenanceProject = "@host"
 
 type Operation struct {
 	Action             string   `json:"action"`
+	AllowRootSSHLogin  bool     `json:"-"` // Only set by the new-LXC setup endpoint.
 	Packages           []string `json:"packages,omitempty"`
 	Docker             bool     `json:"docker,omitempty"`
 	TailscaleSSH       *bool    `json:"tailscale_ssh,omitempty"`
@@ -26,11 +27,11 @@ var packageChoices = map[string]string{"curl": "curl", "wget": "wget", "git": "g
 func (o Operation) Validate() error {
 	switch o.Action {
 	case "up", "down", "start", "stop", "restart", "os-update":
-		if len(o.Packages) != 0 || o.Docker || o.TailscaleSSH != nil || o.TailscaleAcceptDNS != nil {
+		if len(o.Packages) != 0 || o.Docker || o.AllowRootSSHLogin || o.TailscaleSSH != nil || o.TailscaleAcceptDNS != nil {
 			return errors.New("unexpected package settings")
 		}
 	case "install-tools":
-		if len(o.Packages) == 0 && !o.Docker {
+		if len(o.Packages) == 0 && !o.Docker && !o.AllowRootSSHLogin {
 			return errors.New("select at least one tool")
 		}
 		seen := map[string]bool{}
@@ -87,6 +88,37 @@ func Operate(ctx context.Context, h Host, auth ssh.AuthMethod, project string, c
 		command := commands[o.Action]
 		return run("Compose "+o.Action, "docker compose "+command, prefix+" "+command)
 	}
+	for _, step := range maintenanceSteps(o) {
+		if err := run(step.Label, step.Command, step.script); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type maintenanceStep struct {
+	UpdateStage
+	script string
+}
+
+// MaintenanceStages returns the secret-free plan in the exact execution order.
+func (o Operation) MaintenanceStages() []UpdateStage {
+	if o.Validate() != nil || !o.Maintenance() {
+		return nil
+	}
+	steps := maintenanceSteps(o)
+	result := make([]UpdateStage, 0, len(steps))
+	for _, step := range steps {
+		result = append(result, step.UpdateStage)
+	}
+	return result
+}
+
+func maintenanceSteps(o Operation) []maintenanceStep {
+	var steps []maintenanceStep
+	add := func(label, display, script string) {
+		steps = append(steps, maintenanceStep{UpdateStage{Label: label, Command: display}, script})
+	}
 	// Require root, supported Debian/Ubuntu and apt; never inject sudo passwords.
 	const guard = `set -eu
 [ "$(id -u)" = 0 ] || exit 1
@@ -95,29 +127,34 @@ case "$ID" in debian|ubuntu) ;; *) exit 1 ;; esac
 command -v apt-get >/dev/null
 export DEBIAN_FRONTEND=noninteractive
 `
-	if err := run("Checking guest operating system and permissions", "Check Debian/Ubuntu and root access", guard); err != nil {
-		return err
+	add("Checking guest operating system and permissions", "Check Debian/Ubuntu and root access", guard)
+	if o.AllowRootSSHLogin {
+		add("Enabling root SSH password login", "Validate and reload OpenSSH configuration", guard+rootSSHLoginScript)
+		if len(o.Packages) == 0 && !o.Docker {
+			return steps
+		}
 	}
-	if err := run("Refreshing package lists", "apt-get update", guard+"apt-get update"); err != nil {
-		return err
-	}
+	add("Refreshing package lists", "apt-get update", guard+"apt-get update")
 	if o.Action == "os-update" {
-		return run("Upgrading OS packages", "apt-get upgrade -y", guard+"apt-get upgrade -y")
+		add("Upgrading OS packages", "apt-get upgrade -y", guard+"apt-get upgrade -y")
+		return steps
 	}
 	if len(o.Packages) > 0 {
-		args := []string{}
 		tailscale := false
 		for _, p := range o.Packages {
 			if p == "tailscale" {
 				tailscale = true
 				continue
 			}
-			args = append(args, packageChoices[p])
-		}
-		if len(args) > 0 {
-			if err := run("Installing selected tools", "apt-get install -y", guard+"apt-get install -y "+strings.Join(args, " ")); err != nil {
-				return err
+			name := p
+			switch p {
+			case "ssh":
+				name = "OpenSSH server"
+			case "python":
+				name = "Python 3"
 			}
+			command := "apt-get install -y " + packageChoices[p]
+			add("Installing "+name, command, guard+command)
 		}
 		if tailscale {
 			// Install only; the user enrolls the guest in their own tailnet separately.
@@ -138,14 +175,10 @@ fi
 apt-get install -y tailscale
 tailscale version
 `
-			if err := run("Installing Tailscale", "Install Tailscale from its signed apt repository", guard+setup); err != nil {
-				return err
-			}
+			add("Installing Tailscale", "Install Tailscale from its signed apt repository", guard+setup)
 			if o.TailscaleSSH != nil {
 				flags := "--ssh=" + strconv.FormatBool(*o.TailscaleSSH) + " --accept-dns=" + strconv.FormatBool(*o.TailscaleAcceptDNS)
-				if err := run("Configuring Tailscale preferences", "tailscale set "+flags, guard+"test -c /dev/net/tun\n tailscale set "+flags); err != nil {
-					return err
-				}
+				add("Configuring Tailscale preferences", "tailscale set "+flags, guard+"test -c /dev/net/tun\n tailscale set "+flags)
 			}
 		}
 	}
@@ -171,12 +204,41 @@ apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin do
 docker info >/dev/null
 docker compose version
 `
-		if err := run("Installing Docker Engine and Compose", "Install Docker from its signed apt repository", guard+dockerSetup); err != nil {
-			return err
-		}
+		add("Installing Docker Engine and Compose", "Install Docker from its signed apt repository", guard+dockerSetup)
 	}
-	return nil
+	return steps
 }
+
+// Limit password authentication changes to root. Validate the full candidate
+// configuration for this connection before changing the running SSH service.
+// Existing Match rules or authentication policies are not silently overridden.
+const rootSSHLoginScript = `config=/etc/ssh/sshd_config
+[ -f "$config" ] && [ ! -L "$config" ]
+command -v sshd >/dev/null
+[ "$(passwd -S root | awk '{print $2}')" = P ]
+set -- $SSH_CONNECTION
+[ "$#" -eq 4 ]
+connection="user=root,host=$1,addr=$1,laddr=$3,lport=$4"
+candidate=$(mktemp /etc/ssh/.proxbottom-sshd.XXXXXX)
+backup=$(mktemp /etc/ssh/.proxbottom-sshd-backup.XXXXXX)
+trap 'rm -f "$candidate" "$backup"' EXIT
+cp -p "$config" "$candidate"
+cp -p "$config" "$backup"
+if ! grep -Fxq '# ProxBottom: root password login' "$candidate"; then
+  printf '\n# ProxBottom: root password login\nMatch User root\n    PermitRootLogin yes\n    PasswordAuthentication yes\n' >> "$candidate"
+fi
+sshd -t -f "$candidate"
+effective=$(sshd -T -f "$candidate" -C "$connection")
+printf '%s\n' "$effective" | grep -Fxq 'permitrootlogin yes'
+printf '%s\n' "$effective" | grep -Fxq 'passwordauthentication yes'
+printf '%s\n' "$effective" | grep -Eq '^authenticationmethods (any|password)$'
+mv -f "$candidate" "$config"
+if ! systemctl reload ssh; then
+  mv -f "$backup" "$config"
+  systemctl reload ssh || true
+  exit 1
+fi
+`
 
 // RemoveBootstrapKey removes only this setup's generated public key after the
 // last SSH operation. User-provided authorized keys are left intact.
