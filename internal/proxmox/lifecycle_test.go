@@ -36,7 +36,7 @@ func TestLifecycleAPI(t *testing.T) {
 		case "GET /nodes/pve/network":
 			out = `[{"iface":"vmbr0","type":"bridge"},{"iface":"eth0","type":"eth"}]`
 		case "POST /nodes/pve/lxc":
-			for k, v := range map[string]string{"vmid": "111", "rootfs": "local-lvm:8", "net0": "name=eth0,bridge=vmbr0,ip=10.0.0.111/24,gw=10.0.0.1,mtu=1450", "features": "nesting=1,keyctl=1", "start": "1"} {
+			for k, v := range map[string]string{"vmid": "111", "rootfs": "local-lvm:8", "net0": "name=eth0,bridge=vmbr0,ip=10.0.0.111/24,gw=10.0.0.1,mtu=1450", "features": "nesting=1,keyctl=1", "start": "1", "tags": "docker;homelab"} {
 				if r.Form.Get(k) != v {
 					t.Errorf("%s: %s", k, r.Form.Get(k))
 				}
@@ -82,7 +82,7 @@ func TestLifecycleAPI(t *testing.T) {
 	if e != nil || opt.VMID != 111 || len(opt.RootStorage) != 1 || len(opt.Templates) != 1 || len(opt.Bridges) != 1 {
 		t.Fatalf("options %+v %v", opt, e)
 	}
-	in := CreateLXC{VMID: 111, Hostname: "demo", Template: "local:vztmpl/debian.tar.zst", Storage: "local-lvm", Disk: 8, Cores: 2, Memory: 512, Bridge: "vmbr0", IP: "10.0.0.111/24", Gateway: "10.0.0.1", MTU: 1450, RootPassword: "fixture-password", Unprivileged: true, Nesting: true, Start: true}
+	in := CreateLXC{VMID: 111, Hostname: "demo", Tags: "docker, homelab;docker", Template: "local:vztmpl/debian.tar.zst", Storage: "local-lvm", Disk: 8, Cores: 2, Memory: 512, Bridge: "vmbr0", IP: "10.0.0.111/24", Gateway: "10.0.0.1", MTU: 1450, RootPassword: "fixture-password", Unprivileged: true, Nesting: true, Start: true}
 	if r, e := c.CreateGuest(ctx, node, in); e != nil || r.UPID == "" {
 		t.Fatalf("create %+v %v", r, e)
 	}
@@ -124,5 +124,27 @@ func TestTUNPassthroughAtCreation(t *testing.T) {
 	}
 	if p.Has("force") {
 		t.Fatal("force used")
+	}
+}
+
+func TestLXCMinimumDiskAndTags(t *testing.T) {
+	in := CreateLXC{VMID: 123, Hostname: "demo", Template: "local:vztmpl/debian.tar.zst", Storage: "local-lvm", Disk: 5, Cores: 2, Memory: 512, Bridge: "vmbr0", IP: "dhcp", RootPassword: "fixture"}
+	p, err := in.params()
+	if err != nil || p.Get("rootfs") != "local-lvm:5" || p.Has("tags") {
+		t.Fatalf("minimum disk or empty tags: %v %v", p, err)
+	}
+	in.Disk = 4
+	if _, err = in.params(); err == nil {
+		t.Fatal("disk below minimum accepted")
+	}
+	in.Disk = 5
+	in.Tags = "docker, homelab; docker; +admin-tag"
+	p, err = in.params()
+	if err != nil || p.Get("tags") != "docker;homelab;+admin-tag" {
+		t.Fatalf("tag normalization: %v %v", p, err)
+	}
+	in.Tags = "invalid tag"
+	if _, err = in.params(); err == nil {
+		t.Fatal("invalid tag accepted")
 	}
 }

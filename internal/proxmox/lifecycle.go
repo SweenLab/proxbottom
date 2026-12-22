@@ -112,12 +112,14 @@ func (c *Client) CreateOptions(ctx context.Context, node string) (CreateOptions,
 }
 
 var templatePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*:vztmpl/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+var tagPattern = regexp.MustCompile(`^\+?[A-Za-z0-9_][A-Za-z0-9_+.-]*$`)
 var hostnamePattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 var autoToken = regexp.MustCompile(`^proxbottom-([a-f0-9]{16})@pve!proxbottom$`)
 
 type CreateLXC struct {
 	VMID         int    `json:"vmid"`
 	Hostname     string `json:"hostname"`
+	Tags         string `json:"tags,omitempty"`
 	Template     string `json:"template"`
 	Storage      string `json:"storage"`
 	Disk         int    `json:"disk"`
@@ -154,7 +156,10 @@ func (in CreateLXC) params() (url.Values, error) {
 	if in.VMID < 100 || in.VMID > 999999999 || !hostnamePattern.MatchString(in.Hostname) || !templatePattern.MatchString(in.Template) || !namePattern.MatchString(in.Storage) || !namePattern.MatchString(in.Bridge) {
 		return nil, errors.New("invalid ID, hostname, storage, template or bridge")
 	}
-	if in.Disk < 1 || in.Disk > 100000 || in.Cores < 1 || in.Cores > 256 || in.Memory < 128 || in.Memory > 1048576 || in.Swap < 0 || in.Swap > 1048576 || (in.MTU != 0 && (in.MTU < 576 || in.MTU > 65520)) {
+	if in.Disk < 5 {
+		return nil, errors.New("minimum root disk size is 5 GiB")
+	}
+	if in.Disk > 100000 || in.Cores < 1 || in.Cores > 256 || in.Memory < 128 || in.Memory > 1048576 || in.Swap < 0 || in.Swap > 1048576 || (in.MTU != 0 && (in.MTU < 576 || in.MTU > 65520)) {
 		return nil, errors.New("invalid resource allocation")
 	}
 	if in.RootPassword == "" && strings.TrimSpace(in.PublicKey) == "" {
@@ -182,6 +187,27 @@ func (in CreateLXC) params() (url.Values, error) {
 		network += ",mtu=" + strconv.Itoa(in.MTU)
 	}
 	p := url.Values{"vmid": {strconv.Itoa(in.VMID)}, "hostname": {in.Hostname}, "ostemplate": {in.Template}, "rootfs": {in.Storage + ":" + strconv.Itoa(in.Disk)}, "cores": {strconv.Itoa(in.Cores)}, "memory": {strconv.Itoa(in.Memory)}, "swap": {strconv.Itoa(in.Swap)}, "net0": {network}, "unprivileged": {yes(in.Unprivileged)}, "start": {yes(in.Start)}, "onboot": {yes(in.OnBoot)}}
+	if len(in.Tags) > 4096 {
+		return nil, errors.New("tag list too long")
+	}
+	tags := []string{}
+	seen := map[string]bool{}
+	for _, raw := range strings.FieldsFunc(in.Tags, func(r rune) bool { return r == ',' || r == ';' }) {
+		tag := strings.TrimSpace(raw)
+		if tag == "" {
+			continue
+		}
+		if !tagPattern.MatchString(tag) {
+			return nil, errors.New("invalid tag; separate tags with commas or semicolons and use valid Proxmox tag characters")
+		}
+		if !seen[tag] {
+			tags = append(tags, tag)
+			seen[tag] = true
+		}
+	}
+	if len(tags) > 0 {
+		p.Set("tags", strings.Join(tags, ";"))
+	}
 	if in.Nesting || in.TUN {
 		features := "nesting=1"
 		if in.Unprivileged {
