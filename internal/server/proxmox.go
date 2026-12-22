@@ -352,33 +352,48 @@ func registerPVE(register func(string, http.HandlerFunc), s hosts.Store) {
 		node, name := r.PathValue("node"), r.PathValue("name")
 		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 		defer cancel()
-		links, err := s.PVELinks(ctx, name)
-		if err != nil {
-			fail(w, 500, "could not verify Docker connections before deletion")
-			return
-		}
-		for _, link := range links {
-			if link.Node == node && link.VMID == vmid {
-				fail(w, 409, "Remove this LXC's saved Docker host connection first, including its scheduled updates")
-				return
-			}
-		}
 		client, err := c.WithCredentials(ctx, in.Credentials)
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
-		upid, err := client.DeleteGuest(ctx, node, vmid, in.Hostname)
+		deletion, err := s.BeginLXCDeletion(ctx, name, node, vmid)
 		if err != nil {
+			fail(w, 409, err.Error())
+			return
+		}
+		upid, err := client.DeleteGuest(ctx, node, vmid, in.Hostname)
+		// Persist the task or release the reservation even if the browser leaves.
+		saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer saveCancel()
+		if err != nil {
+			if e := s.CancelLXCDeletion(saveCtx, deletion); e != nil {
+				fail(w, 500, "Could not release pending LXC deletion; check Proxmox before retrying")
+				return
+			}
 			fail(w, 400, err.Error())
 			return
 		}
+		if err := s.SaveLXCDeletionTask(saveCtx, deletion, upid); err != nil {
+			fail(w, 500, "Deletion was submitted, but tracking could not be saved. Check Proxmox before retrying.")
+			return
+		}
+		deletion.UPID = upid
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+			defer cancel()
+			s.TrackLXCDeletion(ctx, deletion, client)
+		}()
 		writeJSON(w, 202, map[string]string{"upid": upid})
 	}))
 	register("GET /api/proxmox/{name}/nodes/{node}/task", withClient(func(w http.ResponseWriter, r *http.Request, c *proxmox.Client) {
 		status, err := c.Task(r.Context(), r.PathValue("node"), r.URL.Query().Get("upid"))
 		if err != nil {
 			fail(w, 502, err.Error())
+			return
+		}
+		if err := s.FinishLXCDeletion(r.Context(), r.PathValue("name"), r.PathValue("node"), r.URL.Query().Get("upid"), status); err != nil {
+			fail(w, 500, "Could not finalize local Docker connection cleanup; check the Proxmox task")
 			return
 		}
 		writeJSON(w, 200, status)

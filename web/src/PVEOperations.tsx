@@ -95,10 +95,10 @@ export function BackupDialog({api,base,label,close,submitted}:{api:Api;base:stri
  {notice&&<p className="success">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}<footer><button className="secondary" type="button" disabled={busy} onClick={close}>Close</button><button className="primary" disabled={busy||!options||!storage||(schedule&&frequency!=='daily'&&!days.length)}>{busy?'Working…':schedule?'Create schedule':'Run backup'}</button></footer></form></Modal>
 }
 
-export function DeleteLXCDialog({api,base,node,vmid,hostname,linkedHost,openDocker,close,submitted}:{api:Api;base:string;node:string;vmid:number;hostname:string;linkedHost?:string;openDocker:(name:string)=>void;close:()=>void;submitted:(r:Result)=>void}){
+export function DeleteLXCDialog({api,base,node,vmid,hostname,linkedHost,close,submitted}:{api:Api;base:string;node:string;vmid:number;hostname:string;linkedHost?:string;close:()=>void;submitted:(r:Result)=>void}){
  const [auth,setAuth]=useState<Credentials>({username:'root@pam',password:''}),[confirmation,setConfirmation]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const submit=async(e:FormEvent)=>{
-  e.preventDefault();if(busy||linkedHost||confirmation!==String(vmid))return
+  e.preventDefault();if(busy||confirmation!==String(vmid))return
   setBusy(true);setError('')
   const requestAuth=auth.username==='root@pam'&&!auth.password?{username:'',password:''}:auth
   try{const r=await api<Result>(base+'/delete','POST',{...requestAuth,hostname,confirm_vmid:confirmation});submitted(r)}catch(e){setError(message(e))}finally{setBusy(false);setAuth(a=>({...a,password:''}))}
@@ -106,12 +106,11 @@ export function DeleteLXCDialog({api,base,node,vmid,hostname,linkedHost,openDock
  return <Modal title={'Delete LXC '+vmid+'?'} close={()=>{if(!busy)close()}}><form className="form lifecycle-form" onSubmit={submit}>
  <p>Delete <strong>{hostname}</strong> (VMID {vmid}) on <strong>{node}</strong> permanently.</p>
  <p className="warning">This destroys the LXC, its configuration and its owned disks. It cannot be undone. Existing backup archives are not deleted; review any Proxmox backup schedules or other references to this VMID before reusing it.</p>
- {linkedHost?<><p className="warning">This guest has a saved Docker connection ({linkedHost}). Remove that connection in Docker first so its credentials and update schedules cannot target a future guest.</p><footer><button type="button" className="secondary" onClick={close}>Cancel</button><button type="button" className="primary" onClick={()=>{close();openDocker(linkedHost)}}>Manage Docker connection</button></footer></>:<>
+ {linkedHost&&<p className="notice">The linked Docker connection ({linkedHost}), its saved login, stack configuration, update schedules and activity will be removed automatically when deletion succeeds.</p>}
  <Auth auth={auth} setAuth={setAuth} busy={busy}/>
  <p className="muted small">Leave the password blank with root@pam to use the saved API token.</p>
  <label>Type {vmid} to confirm<input value={confirmation} onChange={e=>setConfirmation(e.target.value)} inputMode="numeric" autoComplete="off" required disabled={busy} placeholder={String(vmid)}/></label>
  {error&&<p className="error" role="alert">{error}</p>}
  <footer><button type="button" className="secondary" onClick={close} disabled={busy}>Cancel</button><button className="danger" disabled={busy||confirmation!==String(vmid)}>{busy?'Submitting…':'Delete LXC'}</button></footer>
- </>}
  </form></Modal>
 }

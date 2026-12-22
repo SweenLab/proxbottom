@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 6
+const schemaVersion = 7
 
 // Open creates or opens the database and applies the supported schema.
 // Future schema changes must be explicit, transactional migrations.
@@ -195,6 +195,33 @@ func initialize(ctx context.Context, db *sql.DB) error {
 			PRAGMA user_version=6;
 		`); err != nil {
 			return fmt.Errorf("migrate calendar schedules: %w", err)
+		}
+	}
+	if version <= 5 {
+		version = 6
+	}
+	if version == 6 {
+		if _, err := tx.ExecContext(ctx, `
+			CREATE TABLE lxc_deletions (
+				pve_host_id TEXT NOT NULL REFERENCES proxmox_hosts(id) ON DELETE RESTRICT,
+				node TEXT NOT NULL, vmid INTEGER NOT NULL,
+				ssh_host_id TEXT REFERENCES hosts(id) ON DELETE SET NULL,
+				upid TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY(pve_host_id,node,vmid)
+			);
+			CREATE TRIGGER lxc_deletion_no_jobs BEFORE INSERT ON update_jobs
+			WHEN EXISTS(SELECT 1 FROM lxc_deletions WHERE ssh_host_id=NEW.host_id)
+			BEGIN SELECT RAISE(ABORT,'LXC deletion pending'); END;
+			CREATE TRIGGER lxc_deletion_no_new_links BEFORE INSERT ON proxmox_lxc_links
+			WHEN EXISTS(SELECT 1 FROM lxc_deletions d WHERE d.pve_host_id=NEW.pve_host_id AND d.node=NEW.node AND d.vmid=NEW.vmid)
+			BEGIN SELECT RAISE(ABORT,'LXC deletion pending'); END;
+			CREATE TRIGGER lxc_deletion_no_changed_links BEFORE UPDATE ON proxmox_lxc_links
+			WHEN EXISTS(SELECT 1 FROM lxc_deletions d WHERE d.pve_host_id=OLD.pve_host_id AND d.node=OLD.node AND d.vmid=OLD.vmid)
+			BEGIN SELECT RAISE(ABORT,'LXC deletion pending'); END;
+			UPDATE app_meta SET value='7' WHERE key='schema_version';
+			PRAGMA user_version=7;
+		`); err != nil {
+			return fmt.Errorf("migrate LXC deletion tracking: %w", err)
 		}
 	}
 	return tx.Commit()

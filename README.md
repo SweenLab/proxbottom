@@ -11,7 +11,7 @@ An open-source, self-hosted, agentless Proxmox and Docker manager from SweenLab.
 ## Features
 
 - Docker: agentless SSH enrollment, Compose discovery, files and new stacks, lifecycle actions, manual and scheduled updates, expandable activity, searchable container inventory, published ports, on-demand CPU/RAM and logs.
-- Proxmox: automatic or manual API-token setup, LXC discovery, start, graceful shutdown, restart, creation from downloaded templates, backup now and native recurring backups.
+- Proxmox: automatic or manual API-token setup, LXC discovery, start, graceful shutdown, restart, creation from downloaded templates, confirmed LXC deletion with automatic Docker cleanup, backup now and native recurring backups.
 - Guest maintenance: Debian/Ubuntu package updates and selected tools including Docker Engine and Compose and optional Tailscale, over verified guest SSH. No SSH into Proxmox nodes.
 - Independent hosts, optional bulk Docker onboarding, and safe removal of saved connections.
 
@@ -23,7 +23,7 @@ Requires Docker and Docker Compose. No management agents are needed on the remot
 
 ### Option A — Docker Compose only (no Git or source checkout)
 
-The container image is published as a [public GitHub container package](https://github.com/users/SweenLab/packages/container/package/proxbottom). The latest tag tracks tested builds from main.
+The container image is published as a [public GitHub container package](https://github.com/users/SweenLab/packages/container/package/proxbottom). The latest tag tracks tested builds from main. To pin a version, use an image tag from [GitHub Releases](https://github.com/SweenLab/proxbottom/releases), such as `ghcr.io/sweenlab/proxbottom:1.5.0`.
 
 Create a directory for ProxBottom, for example `/opt/proxbottom`, and save the contents below as `docker-compose.yml`. You can also copy [compose.image.yaml](compose.image.yaml) directly.
 
@@ -166,7 +166,7 @@ Development preview credentials and database names from the previous DockBottom 
 
 ## LXC deletion
 
-Shut down the guest, then select **Delete** on its Proxmox LXC row. Verify the node, hostname and VMID, and type its exact VMID to confirm. Use a saved API token with the required deletion privileges or a temporary Proxmox login (the automatically provisioned token has only inventory and power permissions). If a Docker connection is linked to the guest, remove that saved connection in Docker first; this also removes its local update schedules and credentials. ProxBottom checks that the named LXC is still stopped before sending the deletion request to Proxmox. It never forces deletion, bypasses locks, purges unrelated configuration or deletes unreferenced disks. Proxmox removes the guest and its owned storage; existing backup archives remain. Review backup jobs and other remaining references before reusing the VMID. The latest task displays Proxmox's completion status and refreshes the inventory.
+Shut down the guest, then select **Delete** on its Proxmox LXC row. Verify the node, hostname and VMID, and type its exact VMID to confirm. Use a saved API token with the required deletion privileges or a temporary Proxmox login (the automatically provisioned token has only inventory and power permissions). If a Docker connection is linked to the guest, ProxBottom pauses its scheduled and manual updates while deletion runs, then automatically removes its saved connection, credentials, schedules, stack configuration and activity after Proxmox confirms success. If the deletion task fails, the connection is retained. Wait for any already queued or running Docker operations to finish before deleting. ProxBottom checks that the named LXC is still stopped before sending the deletion request to Proxmox. It never forces deletion, bypasses locks, purges unrelated configuration or deletes unreferenced disks. Proxmox removes the guest and its owned storage; existing backup archives remain. Review backup jobs and other remaining references before reusing the VMID. The latest task displays Proxmox's completion status and refreshes the inventory.
 
 ## LXC creation and backups
 

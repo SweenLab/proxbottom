@@ -59,7 +59,8 @@ func TestMigrateV1PreservesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, `DROP TABLE proxmox_lxc_links; DROP TABLE proxmox_hosts; DROP TABLE schedules; DROP TABLE update_jobs; DROP TABLE compose_overrides; DROP TABLE hosts;
+	if _, err = db.ExecContext(ctx, `DROP TRIGGER lxc_deletion_no_jobs; DROP TRIGGER lxc_deletion_no_new_links; DROP TRIGGER lxc_deletion_no_changed_links; DROP TABLE lxc_deletions;
+ DROP TABLE proxmox_lxc_links; DROP TABLE proxmox_hosts; DROP TABLE schedules; DROP TABLE update_jobs; DROP TABLE compose_overrides; DROP TABLE hosts;
 	UPDATE app_meta SET value='1' WHERE key='schema_version';
 	INSERT INTO app_meta VALUES ('kept','yes');
 	PRAGMA user_version=1;`); err != nil {
@@ -88,6 +89,7 @@ func TestMigrateV4PreservesActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.ExecContext(ctx, `
+ DROP TRIGGER lxc_deletion_no_jobs; DROP TRIGGER lxc_deletion_no_new_links; DROP TRIGGER lxc_deletion_no_changed_links; DROP TABLE lxc_deletions;
  ALTER TABLE update_jobs DROP COLUMN steps;
  UPDATE app_meta SET value='4' WHERE key='schema_version';
  PRAGMA user_version=4;
@@ -123,6 +125,7 @@ func TestMigrateV5PreservesSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.ExecContext(ctx, `
+ DROP TRIGGER lxc_deletion_no_jobs; DROP TRIGGER lxc_deletion_no_new_links; DROP TRIGGER lxc_deletion_no_changed_links; DROP TABLE lxc_deletions;
  DROP TABLE schedules;
  CREATE TABLE schedules(host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,project TEXT NOT NULL,interval_hours INTEGER NOT NULL CHECK(interval_hours BETWEEN 1 AND 720),next_at INTEGER NOT NULL,PRIMARY KEY(host_id,project));
  INSERT INTO hosts VALUES ('fixture','fixture','127.0.0.1',22,'tester','fingerprint','password');

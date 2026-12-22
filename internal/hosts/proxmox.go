@@ -120,8 +120,17 @@ func (s Store) SetPVELink(ctx context.Context, name, node string, vmid int, sshH
 		return errors.New("Proxmox host not found")
 	}
 	if sshHost == "" {
-		_, err = s.DB.ExecContext(ctx, "DELETE FROM proxmox_lxc_links WHERE pve_host_id=? AND node=? AND vmid=?", id, node, vmid)
-		return err
+		result, err := s.DB.ExecContext(ctx, "DELETE FROM proxmox_lxc_links WHERE pve_host_id=? AND node=? AND vmid=? AND NOT EXISTS(SELECT 1 FROM lxc_deletions WHERE pve_host_id=? AND node=? AND vmid=?)", id, node, vmid, id, node, vmid)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			var pending int
+			if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM lxc_deletions WHERE pve_host_id=? AND node=? AND vmid=?)", id, node, vmid).Scan(&pending); err != nil || pending != 0 {
+				return errors.New("LXC deletion pending")
+			}
+		}
+		return nil
 	}
 	c, err := s.PVEClient(ctx, name)
 	if err != nil {

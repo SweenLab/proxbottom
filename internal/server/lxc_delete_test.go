@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,8 +22,9 @@ import (
 
 func TestDeleteLXC(t *testing.T) {
 	var deletes atomic.Int32
-	var state atomic.Value
+	var state, taskState atomic.Value
 	state.Store("stopped")
+	taskState.Store("running")
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + strings.TrimPrefix(r.URL.Path, "/api2/json") {
 		case "GET /nodes":
@@ -49,9 +51,14 @@ func TestDeleteLXC(t *testing.T) {
 			if err != nil || cookie.Value != "PVE:fixture" || r.Header.Get("CSRFPreventionToken") != "fixture-csrf" {
 				t.Error("missing temporary ticket or CSRF")
 			}
-			fmt.Fprint(w, `{"data":"UPID:pve:fixture:"}`)
-		case "GET /nodes/pve/tasks/UPID:pve:fixture:/status":
-			fmt.Fprint(w, `{"data":{"status":"stopped","exitstatus":"OK"}}`)
+			fmt.Fprintf(w, `{"data":"UPID:pve:fixture:%d:"}`, deletes.Load())
+		case "GET /nodes/pve/tasks/UPID:pve:fixture:2:/status", "GET /nodes/pve/tasks/UPID:pve:fixture:3:/status":
+			status := taskState.Load().(string)
+			if status == "running" {
+				fmt.Fprint(w, `{"data":{"status":"running"}}`)
+			} else {
+				fmt.Fprintf(w, `{"data":{"status":"stopped","exitstatus":%q}}`, status)
+			}
 		default:
 			t.Errorf("unexpected Proxmox request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(404)
@@ -92,23 +99,81 @@ func TestDeleteLXC(t *testing.T) {
 	request(`{"hostname":"demo","confirm_vmid":"123"}`, 400, "shut down", 0)
 	state.Store("stopped")
 
+	const hostID = "0123456789abcdef0123456789abcdef"
+	const otherID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for _, query := range []string{
-		"INSERT INTO hosts(id,name,address,port,username,fingerprint,auth) VALUES('docker','demo','192.0.2.10',22,'root','fixture','password')",
-		"INSERT INTO proxmox_lxc_links(pve_host_id,node,vmid,ssh_host_id) SELECT id,'pve',123,'docker' FROM proxmox_hosts WHERE name='fixture'",
+		"INSERT INTO hosts(id,name,address,port,username,fingerprint,auth) VALUES('" + hostID + "','demo','192.0.2.10',22,'root','fixture','password')",
+		"INSERT INTO hosts(id,name,address,port,username,fingerprint,auth) VALUES('" + otherID + "','other','192.0.2.11',22,'root','fixture','password')",
+		"INSERT INTO proxmox_lxc_links(pve_host_id,node,vmid,ssh_host_id) SELECT id,'pve',123,'" + hostID + "' FROM proxmox_hosts WHERE name='fixture'",
+		"INSERT INTO proxmox_lxc_links(pve_host_id,node,vmid,ssh_host_id) SELECT id,'pve',124,'" + otherID + "' FROM proxmox_hosts WHERE name='fixture'",
+		"INSERT INTO schedules(host_id,project,interval_hours,next_at) VALUES('" + hostID + "','demo',24,1),('" + otherID + "','other',24,1)",
+		"INSERT INTO compose_overrides(host_id,project,config) VALUES('" + hostID + "','demo','{}'),('" + otherID + "','other','{}')",
+		"INSERT INTO update_jobs(host_id,project,config,trigger,status,created_at) VALUES('" + hostID + "','demo','{}','manual','queued',1),('" + otherID + "','other','{}','manual','success',1)",
 	} {
 		if _, err := db.Exec(query); err != nil {
 			t.Fatal(err)
 		}
 	}
-	request(`{"hostname":"demo","confirm_vmid":"123"}`, 409, "saved Docker host", 0)
-	if _, err := db.Exec("DELETE FROM hosts WHERE id='docker'"); err != nil {
+	secretPath := filepath.Join(dir, "ssh", hostID+".enc")
+	if err := os.WriteFile(secretPath, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	count := func(table, field, id string, want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE "+field+"=?", id).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s: %d want %d (%v)", table, n, want, err)
+		}
+	}
+	admin := `{"hostname":"demo","confirm_vmid":"123","username":"root@pam","password":"fixture-password"}`
+	request(admin, 409, "queued or running", 0)
+	if _, err := db.Exec("UPDATE update_jobs SET status='success' WHERE host_id=?", hostID); err != nil {
 		t.Fatal(err)
 	}
 	request(`{"hostname":"demo","confirm_vmid":"123"}`, 400, "HTTP 403", 1)
-	request(`{"hostname":"demo","confirm_vmid":"123","username":"root@pam","password":"fixture-password"}`, 202, "UPID:pve:fixture:", 2)
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/proxmox/fixture/nodes/pve/task?upid=UPID:pve:fixture:", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"exitstatus":"OK"`) {
-		t.Fatalf("task: %d %s", w.Code, w.Body.String())
+	count("hosts", "id", hostID, 1)
+	count("lxc_deletions", "ssh_host_id", hostID, 0)
+	request(admin, 202, "UPID:pve:fixture:2:", 2)
+	count("hosts", "id", hostID, 1)
+	count("lxc_deletions", "ssh_host_id", hostID, 1)
+	if _, err := db.Exec("INSERT INTO update_jobs(host_id,project,config,trigger,status,created_at) VALUES(?,'demo','{}','manual','queued',2)", hostID); err == nil {
+		t.Fatal("queued update during deletion")
 	}
+	if err := s.SetPVELink(t.Context(), "fixture", "pve", 123, ""); err == nil {
+		t.Fatal("unlinked while deleting")
+	}
+	poll := func(upid, want string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/proxmox/fixture/nodes/pve/task?upid="+upid, nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("task: %d %s", w.Code, w.Body.String())
+		}
+	}
+	poll("UPID:pve:fixture:2:", `"status":"running"`)
+	taskState.Store("fixture failure")
+	poll("UPID:pve:fixture:2:", `"exitstatus":"fixture failure"`)
+	count("lxc_deletions", "ssh_host_id", hostID, 0)
+	count("hosts", "id", hostID, 1)
+	count("schedules", "host_id", hostID, 1)
+	if _, err := os.Stat(secretPath); err != nil {
+		t.Fatal("removed secret after failed deletion")
+	}
+	taskState.Store("running")
+	request(admin, 202, "UPID:pve:fixture:3:", 3)
+	taskState.Store("OK")
+	// Recovery uses the persisted task independently of the browser.
+	if err := s.ReconcileLXCDeletions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{"hosts", "id"}, {"schedules", "host_id"}, {"compose_overrides", "host_id"}, {"update_jobs", "host_id"}, {"proxmox_lxc_links", "ssh_host_id"}} {
+		count(pair[0], pair[1], hostID, 0)
+		count(pair[0], pair[1], otherID, 1)
+	}
+	count("lxc_deletions", "ssh_host_id", hostID, 0)
+	if _, err := os.Stat(secretPath); !os.IsNotExist(err) {
+		t.Fatal("credential not removed")
+	}
+	// Reconciliation is idempotent.
+	poll("UPID:pve:fixture:3:", `"exitstatus":"OK"`)
 }

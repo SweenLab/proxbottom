@@ -3,6 +3,7 @@ name: ProxBottom CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -41,7 +42,7 @@ jobs:
           docker compose exec -T proxbottom test -f /data/proxbottom.db
           docker compose exec -T proxbottom sh -c 'test "$(cat /data/.ci-volume-check)" = persistent'
       - name: Publish verified container image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -49,12 +50,19 @@ jobs:
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           image="$(docker inspect proxbottom --format '{{.Image}}')"
-          docker tag "$image" ghcr.io/sweenlab/proxbottom:latest
-          docker tag "$image" ghcr.io/sweenlab/proxbottom:preview
           docker tag "$image" "ghcr.io/sweenlab/proxbottom:sha-${GITHUB_SHA}"
           docker push "ghcr.io/sweenlab/proxbottom:sha-${GITHUB_SHA}"
-          docker push ghcr.io/sweenlab/proxbottom:latest
-          docker push ghcr.io/sweenlab/proxbottom:preview
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            docker tag "$image" "ghcr.io/sweenlab/proxbottom:${version}"
+            docker push "ghcr.io/sweenlab/proxbottom:${version}"
+          else
+            docker tag "$image" ghcr.io/sweenlab/proxbottom:latest
+            docker tag "$image" ghcr.io/sweenlab/proxbottom:preview
+            docker push ghcr.io/sweenlab/proxbottom:latest
+            docker push ghcr.io/sweenlab/proxbottom:preview
+          fi
           docker logout ghcr.io
       - name: Show diagnostics if a check fails
         if: failure()
@@ -62,3 +70,18 @@ jobs:
       - name: Remove ephemeral CI containers and volume
         if: always()
         run: docker compose down -v
+
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: compose-smoke-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "ProxBottom $GITHUB_REF_NAME" --generate-notes --notes "Verified container image: \`ghcr.io/sweenlab/proxbottom:${version}\`."

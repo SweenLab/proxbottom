@@ -69,7 +69,7 @@ function AddPVE({api,close,saved}:{api:Api;close:()=>void;saved:(name:string,onb
  </form></Modal>
 }
 
-export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker}:{api:Api;dockerHosts:Host[];openDocker:(name:string)=>void;onboardDocker:(name:string)=>void}){
+export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker,dockerChanged}:{api:Api;dockerHosts:Host[];openDocker:(name:string)=>void;onboardDocker:(name:string)=>void;dockerChanged:()=>void}){
  const [createNode,setCreateNode]=useState(''),[backup,setBackup]=useState<{node:string;vmid:number;name:string}|null>(null),[maintenance,setMaintenance]=useState<{host:string;action:Action}|null>(null)
  const [deleting,setDeleting]=useState<{node:string;lxc:LXC}|null>(null)
  const [taskWarning,setTaskWarning]=useState('')
@@ -85,10 +85,10 @@ export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker}:{api:Api
   const a=new AbortController()
   const timer=window.setInterval(async()=>{try{
    const status=await api<{status:string;exitstatus?:string}>(path(selected)+'/nodes/'+encodeURIComponent(task.node)+'/task?upid='+encodeURIComponent(task.upid),'GET',undefined,a.signal)
-   if(status.status==='stopped'&&!a.signal.aborted){setTask(t=>t?{...t,status:status.exitstatus==='OK'?'Completed':status.exitstatus||'Finished — check Proxmox'}:null);void inventory(selected)}
+   if(status.status==='stopped'&&!a.signal.aborted){setTask(t=>t?{...t,status:status.exitstatus==='OK'?'Completed':status.exitstatus||'Finished — check Proxmox'}:null);void inventory(selected);dockerChanged()}
   }catch(e){if(!a.signal.aborted){setTask(t=>t?{...t,status:'Status unavailable — check Proxmox'}:null);setError(message(e))}}},3000)
   return()=>{a.abort();window.clearInterval(timer)}
- },[api,selected,task,inventory])
+ },[api,selected,task,inventory,dockerChanged])
  const act=async()=>{if(!target)return;setBusy(true);setError('');try{const data=await api<{upid:string}>(path(selected)+'/nodes/'+encodeURIComponent(target.node)+'/lxc/'+target.lxc.vmid+'/action','POST',{action:target.action,confirmed:true});setTask({node:target.node,upid:data.upid,target:verbs[target.action]+' '+target.lxc.vmid+' ('+target.lxc.name+')',status:'Running'});setTarget(null)}catch(e){setError(message(e))}finally{setBusy(false)}}
  const removeHost=async()=>{setBusy(true);setError('');try{await api(path(selected),'DELETE');setRemove(false);setNodes([]);setLinks([]);setSelected('');await reloadHosts()}catch(e){setError(message(e))}finally{setBusy(false)}}
  const link=async(node:string,vmid:number,ssh_host:string)=>{setLinking(true);setError('');try{await api(path(selected)+'/nodes/'+encodeURIComponent(node)+'/lxc/'+vmid+'/link','PUT',{ssh_host});setLinks(await api<Link[]>(path(selected)+'/links'))}catch(e){setError(message(e))}finally{setLinking(false)}}
@@ -101,7 +101,7 @@ export function ProxmoxPanel({api,dockerHosts,openDocker,onboardDocker}:{api:Api
  {task&&<section className="activity"><h2>Latest Proxmox task</h2><p>{task.target} · <strong>{task.status}</strong></p>{taskWarning&&<p className="warning">{taskWarning}</p>}<small className="muted">Proxmox records the task in its native task history.</small></section>}
  </main>
  {createNode&&<CreateLXCDialog api={api} base={path(selected)+'/nodes/'+encodeURIComponent(createNode)} node={createNode} automatic={/^proxbottom-[a-f0-9]{16}@pve!proxbottom$/.test(hosts.find(h=>h.name===selected)?.token_id||'')} close={()=>setCreateNode('')} submitted={r=>{setTaskWarning(r.warning||'');setTask({node:createNode,upid:r.upid,target:'Create LXC',status:r.setup_status?(r.setup_status==='complete'?'Completed':r.setup_status==='skipped'?'Created — setup skipped':'Check setup result'):'Running'});setCreateNode('');if(r.setup_id)void inventory(selected)}}/>}
- {deleting&&<DeleteLXCDialog api={api} base={path(selected)+'/nodes/'+encodeURIComponent(deleting.node)+'/lxc/'+deleting.lxc.vmid} node={deleting.node} vmid={deleting.lxc.vmid} hostname={deleting.lxc.name} linkedHost={links.find(z=>z.node===deleting.node&&z.vmid===deleting.lxc.vmid)?.ssh_host} openDocker={openDocker} close={()=>setDeleting(null)} submitted={r=>{setTaskWarning('');setTask({node:deleting.node,upid:r.upid,target:'Delete '+deleting.lxc.vmid+' ('+deleting.lxc.name+')',status:'Running'});setDeleting(null)}}/>}
+ {deleting&&<DeleteLXCDialog api={api} base={path(selected)+'/nodes/'+encodeURIComponent(deleting.node)+'/lxc/'+deleting.lxc.vmid} node={deleting.node} vmid={deleting.lxc.vmid} hostname={deleting.lxc.name} linkedHost={links.find(z=>z.node===deleting.node&&z.vmid===deleting.lxc.vmid)?.ssh_host} close={()=>setDeleting(null)} submitted={r=>{setTaskWarning('');setTask({node:deleting.node,upid:r.upid,target:'Delete '+deleting.lxc.vmid+' ('+deleting.lxc.name+')',status:'Running'});setDeleting(null)}}/>}
  {backup&&<BackupDialog api={api} base={path(selected)+'/nodes/'+encodeURIComponent(backup.node)+'/lxc/'+backup.vmid} label={backup.vmid+' · '+backup.name} close={()=>setBackup(null)} submitted={r=>{setTaskWarning(r.warning||'');setTask({node:backup.node,upid:r.upid,target:'Backup '+backup.name,status:'Running'});setBackup(null)}}/>}
  {maintenance&&<OperationDialog api={api} host={maintenance.host} action={maintenance.action} close={()=>setMaintenance(null)} saved={()=>{openDocker(maintenance.host);setMaintenance(null)}}/>}
  {add&&<AddPVE api={api} close={()=>setAdd(false)} saved={(name,onboard)=>{setAdd(false);if(onboard)onboardDocker(name);else void reloadHosts()}}/>}

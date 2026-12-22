@@ -85,7 +85,23 @@ func run() error {
 		defer close(done)
 		m.Run(workerCtx, func(err error) { slog.Error("update worker", "error", err) })
 	}()
-	defer func() { workerCancel(); <-done }()
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for workerCtx.Err() == nil {
+			if err := m.Store.ReconcileLXCDeletions(workerCtx); err != nil && workerCtx.Err() == nil {
+				slog.Error("LXC deletion cleanup", "error", err)
+			}
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() { workerCancel(); <-done; <-cleanupDone }()
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           server.New(db, webDir, m, password, allowShort),

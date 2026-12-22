@@ -212,7 +212,7 @@ func (m Manager) tickSchedules(ctx context.Context, now int64) error {
 	}
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `SELECT s.host_id,s.project,s.interval_hours,s.calendar,COALESCE(o.config,'')
- FROM schedules s LEFT JOIN compose_overrides o ON o.host_id=s.host_id AND o.project=s.project WHERE s.next_at<=?`, now)
+ FROM schedules s LEFT JOIN compose_overrides o ON o.host_id=s.host_id AND o.project=s.project WHERE s.next_at<=? AND NOT EXISTS(SELECT 1 FROM lxc_deletions d WHERE d.ssh_host_id=s.host_id)`, now)
 	if err != nil {
 		return err
 	}
