@@ -353,7 +353,7 @@ func TestRealDockerComposeLabels(t *testing.T) {
 	}
 	key := randomSigner(t)
 	h, _, _ := sshFixture(t, randomSigner(t), key.PublicKey(), nil, func(command string) ([]byte, error) {
-		if command != listCommand && !strings.HasPrefix(command, inspectCommand+" ") && command != prefix+" config --quiet" && command != prefix+" pull --policy always" && command != prefix+" up -d --no-build --pull never --wait --wait-timeout 120" && command != prefix+" up -d --wait --wait-timeout 120" && command != prefix+" stop" && command != prefix+" start" && command != prefix+" restart" && command != prefix+" down" {
+		if command != listCommand && !strings.HasPrefix(command, inspectCommand+" ") && command != prefix+" config --quiet" && command != prefix+" pull" && command != prefix+" up -d" && command != prefix+" up -d --wait --wait-timeout 120" && command != prefix+" stop" && command != prefix+" start" && command != prefix+" restart" && command != prefix+" down" {
 			return nil, errors.New("not permitted")
 		}
 		out, err := exec.Command("sh", "-c", command).Output()

@@ -75,7 +75,7 @@ func TestScheduleAndQueue(t *testing.T) {
 		t.Fatalf("duplicate scheduled job: %+v %v", jobs, err)
 	}
 	steps := startStep(nil, "Connecting to host", "", 10)
-	steps = startStep(steps, "Pulling images", "docker compose pull --policy always", 12)
+	steps = startStep(steps, "Pulling images", "docker compose pull", 12)
 	if _, err = db.Exec("UPDATE update_jobs SET status='running',steps=?", encodeSteps(steps)); err != nil {
 		t.Fatal(err)
 	}

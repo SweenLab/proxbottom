@@ -26,7 +26,7 @@ func TestBrowserFixture(t *testing.T) {
 			return []byte(id + "\n"), nil
 		case inspectCommand + " " + id:
 			return []byte(fmt.Sprintf(`{"id":"%s","name":"/demo-web","image":"alpine:3.23","state":"running","health":"healthy","project":"demo","service":"web","working_dir":"/opt/demo","config_files":"/opt/demo/compose.yaml","environment_file":null}`+"\n", id)), nil
-		case prefix + " config --quiet", prefix + " pull --policy always", prefix + " up -d --no-build --pull never --wait --wait-timeout 120":
+		case prefix + " pull", prefix + " up -d":
 			t.Logf("allowed fixture action: %s", cmd)
 			if os.Getenv("PROXBOTTOM_UI_ACTIVITY") == "1" {
 				time.Sleep(8 * time.Second)
